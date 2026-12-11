@@ -1,4 +1,6 @@
-import 'package:tdesign_flutter/tdesign_flutter.dart';
+// SDK 3.50.3 把 flutter/material.dart 标为弃用并建议改用第三方 material_ui；本项目按 2026-12-12 决定继续用 Flutter 原生 UI，不引入第三方 UI 套件，故忽略此条。
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart';
 
 void main() {
   runApp(const MelosApp());
@@ -6,6 +8,7 @@ void main() {
 
 enum AppLanguage { japanese, chinese, english }
 
+/// 画面文案の3言語テーブル。サンプルデータはすべて架空。
 class AppCopy {
   const AppCopy({
     required this.navigation,
@@ -17,6 +20,8 @@ class AppCopy {
     required this.inDevelopment,
     required this.language,
     required this.weekdays,
+    required this.firstTerm,
+    required this.secondTerm,
   });
 
   final List<String> navigation;
@@ -28,42 +33,61 @@ class AppCopy {
   final String inDevelopment;
   final String language;
   final List<String> weekdays;
+  final String firstTerm;
+  final String secondTerm;
 
-  static const Map<AppLanguage, AppCopy> examples = {
-    AppLanguage.japanese: AppCopy(
-      navigation: ['ホーム', '時間割', 'お知らせ', 'すべて', 'マイページ'],
-      pageTitles: ['ホーム', '時間割', 'お知らせ', 'すべて', 'マイページ'],
-      todayClasses: '今日の授業',
-      sampleData: '開発中・架空のサンプルデータ',
-      reminder: '【サンプル】午後の授業は教室変更です。',
-      unreadNotices: '未読のお知らせ',
-      inDevelopment: 'このページは開発中です。',
-      language: '言語',
-      weekdays: ['時限', '月', '火', '水', '木', '金'],
-    ),
-    AppLanguage.chinese: AppCopy(
-      navigation: ['首页', '课表', '通知', '全部', '我的'],
-      pageTitles: ['首页', '课表', '通知', '全部', '我的'],
-      todayClasses: '今日课程',
-      sampleData: '开发中 · 虚构示例数据',
-      reminder: '【示例】下午课程更换教室。',
-      unreadNotices: '未读通知',
-      inDevelopment: '此页面正在开发中。',
-      language: '语言',
-      weekdays: ['节次', '周一', '周二', '周三', '周四', '周五'],
-    ),
-    AppLanguage.english: AppCopy(
-      navigation: ['Home', 'Timetable', 'Notices', 'All', 'My Page'],
-      pageTitles: ['Home', 'Timetable', 'Notices', 'All', 'My Page'],
-      todayClasses: "Today's classes",
-      sampleData: 'In development · fictional sample data',
-      reminder: '[Sample] This afternoon’s class has a room change.',
-      unreadNotices: 'Unread notices',
-      inDevelopment: 'This page is under development.',
-      language: 'Language',
-      weekdays: ['Period', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'],
-    ),
-  };
+  static const AppCopy japanese = AppCopy(
+    navigation: ['ホーム', '時間割', 'お知らせ', 'すべて', 'マイページ'],
+    pageTitles: ['ホーム', '時間割', 'お知らせ', 'すべて', 'マイページ'],
+    todayClasses: '今日の授業',
+    sampleData: '開発中・架空のサンプルデータ',
+    reminder: '【サンプル】午後の授業は教室変更です。',
+    unreadNotices: '未読のお知らせ',
+    inDevelopment: 'このページは開発中です。',
+    language: '言語',
+    weekdays: ['時限', '月', '火', '水', '木', '金', '土'],
+    firstTerm: '前期',
+    secondTerm: '後期',
+  );
+
+  static const AppCopy chinese = AppCopy(
+    navigation: ['首页', '课表', '通知', '全部', '我的'],
+    pageTitles: ['首页', '课表', '通知', '全部', '我的'],
+    todayClasses: '今日课程',
+    sampleData: '开发中 · 虚构示例数据',
+    reminder: '【示例】下午课程更换教室。',
+    unreadNotices: '未读通知',
+    inDevelopment: '此页面正在开发中。',
+    language: '语言',
+    weekdays: ['节次', '周一', '周二', '周三', '周四', '周五', '周六'],
+    firstTerm: '前学期',
+    secondTerm: '后学期',
+  );
+
+  static const AppCopy english = AppCopy(
+    navigation: ['Home', 'Timetable', 'Notices', 'All', 'My Page'],
+    pageTitles: ['Home', 'Timetable', 'Notices', 'All', 'My Page'],
+    todayClasses: "Today's classes",
+    sampleData: 'In development · fictional sample data',
+    reminder: "[Sample] This afternoon's class has a room change.",
+    unreadNotices: 'Unread notices',
+    inDevelopment: 'This page is under development.',
+    language: 'Language',
+    weekdays: ['Period', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+    firstTerm: 'First semester',
+    secondTerm: 'Second semester',
+  );
+
+  static AppCopy of(AppLanguage language) {
+    switch (language) {
+      case AppLanguage.japanese:
+        return japanese;
+      case AppLanguage.chinese:
+        return chinese;
+      case AppLanguage.english:
+        return english;
+    }
+  }
 }
 
 class MelosApp extends StatefulWidget {
@@ -79,48 +103,104 @@ class _MelosAppState extends State<MelosApp> {
 
   @override
   Widget build(BuildContext context) {
-    final copy = AppCopy.examples[_language]!;
-
+    final copy = AppCopy.of(_language);
+    final scheme = ColorScheme.fromSeed(
+      seedColor: const Color(0xFF0052D9),
+    );
     return MaterialApp(
       debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        useMaterial3: true,
+        colorScheme: scheme,
+        scaffoldBackgroundColor: scheme.surfaceContainerLow,
+        cardTheme: CardThemeData(
+          elevation: 0,
+          color: scheme.surfaceContainerLowest,
+          margin: EdgeInsets.zero,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: BorderSide(color: scheme.outlineVariant),
+          ),
+        ),
+        navigationBarTheme: NavigationBarThemeData(
+          backgroundColor: scheme.surfaceContainerLowest,
+          indicatorColor: scheme.primaryContainer,
+        ),
+        appBarTheme: AppBarThemeData(
+          backgroundColor: scheme.surfaceContainerLowest,
+          foregroundColor: scheme.onSurface,
+          elevation: 0,
+          scrolledUnderElevation: 0,
+        ),
+      ),
       home: Scaffold(
-        body: Column(
-          children: [
-            TNavBar(
-              title: Text(copy.pageTitles[_selectedTab]),
-              useDefaultBack: false,
+        appBar: AppBar(
+          leading: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Image.asset(
+              'assets/images/emblem.png',
+              fit: BoxFit.contain,
             ),
-            Expanded(
-              child: IndexedStack(
-                index: _selectedTab,
-                children: [
-                  _HomePage(
-                    copy: copy,
-                    onShowNotices: () => setState(() => _selectedTab = 2),
-                  ),
-                  _TimetablePage(copy: copy),
-                  _PlaceholderPage(copy: copy),
-                  _PlaceholderPage(copy: copy),
-                  _MyPage(
-                    copy: copy,
-                    selectedLanguage: _language,
-                    onLanguageChanged: (language) {
-                      setState(() => _language = language);
-                    },
-                  ),
-                ],
-              ),
+          ),
+          title: Text(copy.pageTitles[_selectedTab]),
+        ),
+        body: IndexedStack(
+          index: _selectedTab,
+          children: [
+            _HomePage(
+              copy: copy,
+              onShowNotices: () => setState(() => _selectedTab = 2),
+            ),
+            _TimetablePage(copy: copy),
+            _PlaceholderPage(copy: copy),
+            _PlaceholderPage(copy: copy),
+            _MyPage(
+              copy: copy,
+              selectedLanguage: _language,
+              onLanguageChanged: (language) {
+                setState(() => _language = language);
+              },
             ),
           ],
         ),
-        bottomNavigationBar: TTabBar(
-          type: TTabBarType.text,
-          value: _selectedTab,
-          onChanged: (value) => setState(() => _selectedTab = value),
-          navigationTabs: List.generate(
-            copy.navigation.length,
-            (index) => TTabBarItemConfig(tabText: copy.navigation[index]),
-          ),
+        bottomNavigationBar: NavigationBar(
+          selectedIndex: _selectedTab,
+          onDestinationSelected: (index) {
+            setState(() => _selectedTab = index);
+          },
+          destinations: [
+            NavigationDestination(
+              icon: const Icon(Icons.home_outlined),
+              selectedIcon: const Icon(Icons.home),
+              label: copy.navigation[0],
+            ),
+            NavigationDestination(
+              icon: const Icon(Icons.calendar_month_outlined),
+              selectedIcon: const Icon(Icons.calendar_month),
+              label: copy.navigation[1],
+            ),
+            NavigationDestination(
+              icon: Badge(
+                label: const Text('3'),
+                child: const Icon(Icons.notifications_outlined),
+              ),
+              selectedIcon: Badge(
+                label: const Text('3'),
+                child: const Icon(Icons.notifications),
+              ),
+              label: copy.navigation[2],
+            ),
+            NavigationDestination(
+              icon: const Icon(Icons.grid_view_outlined),
+              selectedIcon: const Icon(Icons.grid_view),
+              label: copy.navigation[3],
+            ),
+            NavigationDestination(
+              icon: const Icon(Icons.person_outlined),
+              selectedIcon: const Icon(Icons.person),
+              label: copy.navigation[4],
+            ),
+          ],
         ),
       ),
     );
@@ -136,13 +216,13 @@ class _HomePage extends StatelessWidget {
   static const _lessons = [
     _SampleLesson(
       name: '架空サンプル科目 A',
-      time: '09:00–10:30',
+      time: '09:30–11:00',
       room: '架空教室 101',
       teacher: '架空の担当教員',
     ),
     _SampleLesson(
       name: '架空サンプル科目 B',
-      time: '13:00–14:30',
+      time: '13:20–14:50',
       room: '架空教室 202',
       teacher: '架空の担当教員',
     ),
@@ -150,48 +230,69 @@ class _HomePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        Text(copy.sampleData),
-        const SizedBox(height: 16),
-        TNoticeBar(
-          content: copy.reminder,
-          prefix: const SizedBox.shrink(),
+        Text(
+          copy.sampleData,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: scheme.onSurfaceVariant,
+          ),
         ),
-        const SizedBox(height: 16),
-        TCellGroup(
-          variant: TCellGroupVariant.card,
-          cells: [
-            TCell(
-              title: Text(copy.unreadNotices),
-              note: const TBadge(label: '3'),
-              arrow: true,
-              onTap: onShowNotices,
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        Text(copy.todayClasses),
-        const SizedBox(height: 8),
-        TCellGroup(
-          variant: TCellGroupVariant.card,
-          cells: [
-            for (final lesson in _lessons)
-              TCell(
-                align: TCellAlign.top,
-                title: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(lesson.name),
-                    Text(lesson.time),
-                    Text(lesson.room),
-                    Text(lesson.teacher),
-                  ],
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFFF8E1),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: const Color(0xFFF0D98C)),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                Icons.campaign_outlined,
+                color: scheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  copy.reminder,
+                  style: theme.textTheme.bodyMedium,
                 ),
               ),
-          ],
+            ],
+          ),
         ),
+        const SizedBox(height: 12),
+        Card(
+          child: ListTile(
+            leading: Badge(
+              label: const Text('3'),
+              child: Icon(
+                Icons.notifications_outlined,
+                color: scheme.primary,
+              ),
+            ),
+            title: Text(copy.unreadNotices),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: onShowNotices,
+          ),
+        ),
+        const SizedBox(height: 16),
+        Text(
+          copy.todayClasses,
+          style: theme.textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        const SizedBox(height: 8),
+        for (final lesson in _lessons) ...[
+          _LessonCard(lesson: lesson),
+          const SizedBox(height: 12),
+        ],
       ],
     );
   }
@@ -211,43 +312,390 @@ class _SampleLesson {
   final String teacher;
 }
 
-class _TimetablePage extends StatelessWidget {
+class _LessonCard extends StatelessWidget {
+  const _LessonCard({required this.lesson});
+
+  final _SampleLesson lesson;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                width: 4,
+                decoration: BoxDecoration(
+                  color: scheme.primary,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      lesson.name,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '${lesson.room} · ${lesson.teacher}',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Center(
+                child: Chip(
+                  label: Text(lesson.time),
+                  backgroundColor: scheme.primaryContainer,
+                  labelStyle: TextStyle(
+                    color: scheme.onPrimaryContainer,
+                  ),
+                  side: BorderSide.none,
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 架空サンプル1コマ: (科目名, 教室)。空きコマは null。
+typedef _Cell = ({String course, String room});
+
+class _TimetablePage extends StatefulWidget {
   const _TimetablePage({required this.copy});
 
   final AppCopy copy;
 
-  static const _sampleRows = [
-    ['1', '架空科目 A', '', '架空科目 B', '', '架空科目 C'],
-    ['2', '', '架空科目 D', '', '架空科目 E', ''],
-    ['3', '架空科目 F', '', '', '架空科目 G', ''],
-    ['4', '', '架空科目 H', '架空科目 I', '', '架空科目 J'],
+  @override
+  State<_TimetablePage> createState() => _TimetablePageState();
+}
+
+class _TimetablePageState extends State<_TimetablePage> {
+  int _term = 0;
+
+  static const _periodTimes = [
+    '09:30–11:00',
+    '11:10–12:40',
+    '13:20–14:50',
+    '15:00–16:30',
+    '16:40–18:10',
+  ];
+
+  static const List<List<_Cell?>> _firstTermGrid = [
+    [
+      (course: '架空科目 A', room: '架空教室 101'),
+      null,
+      (course: '架空科目 C', room: '架空教室 303'),
+      null,
+      (course: '架空科目 D', room: '架空教室 404'),
+      null,
+    ],
+    [
+      null,
+      (course: '架空科目 E', room: '架空教室 505'),
+      null,
+      (course: '架空科目 F', room: '架空教室 101'),
+      null,
+      (course: '架空科目 G', room: '架空教室 202'),
+    ],
+    [
+      (course: '架空科目 B', room: '架空教室 202'),
+      null,
+      (course: '架空科目 H', room: '架空教室 303'),
+      null,
+      (course: '架空科目 I', room: '架空教室 404'),
+      null,
+    ],
+    [
+      null,
+      (course: '架空科目 J', room: '架空教室 505'),
+      (course: '架空科目 A', room: '架空教室 101'),
+      null,
+      null,
+      null,
+    ],
+    [
+      null,
+      null,
+      null,
+      null,
+      (course: '架空科目 B', room: '架空教室 202'),
+      null,
+    ],
+  ];
+
+  static const List<List<_Cell?>> _secondTermGrid = [
+    [
+      null,
+      (course: '架空科目 C', room: '架空教室 303'),
+      null,
+      (course: '架空科目 A', room: '架空教室 101'),
+      null,
+      (course: '架空科目 B', room: '架空教室 202'),
+    ],
+    [
+      (course: '架空科目 D', room: '架空教室 404'),
+      null,
+      (course: '架空科目 F', room: '架空教室 101'),
+      null,
+      null,
+      null,
+    ],
+    [
+      null,
+      null,
+      (course: '架空科目 G', room: '架空教室 202'),
+      null,
+      (course: '架空科目 E', room: '架空教室 505'),
+      null,
+    ],
+    [
+      (course: '架空科目 H', room: '架空教室 303'),
+      null,
+      null,
+      (course: '架空科目 J', room: '架空教室 505'),
+      null,
+      (course: '架空科目 I', room: '架空教室 404'),
+    ],
+    [
+      null,
+      (course: '架空科目 B', room: '架空教室 202'),
+      null,
+      null,
+      null,
+      null,
+    ],
   ];
 
   @override
   Widget build(BuildContext context) {
-    final headers = copy.weekdays;
-    final columns = List<TTableColumn<List<String>>>.generate(
-      headers.length,
-      (index) => TTableColumn<List<String>>(
-        id: 'day-$index',
-        header: Text(headers[index]),
-        cellBuilder: (_, row, _) => Text(row[index]),
-      ),
+    final copy = widget.copy;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final grid = _term == 0 ? _firstTermGrid : _secondTermGrid;
+    final now = DateTime.now();
+    final monday = now.subtract(Duration(days: now.weekday - 1));
+    final todayIndex = now.weekday - 1;
+    final weekDates = List<DateTime>.generate(
+      6,
+      (index) => monday.add(Duration(days: index)),
     );
 
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        Text(copy.sampleData),
-        const SizedBox(height: 16),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: SizedBox(
-            width: 720,
-            child: TTable(columns: columns, data: _sampleRows),
+        Text(
+          copy.sampleData,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: scheme.onSurfaceVariant,
           ),
         ),
+        const SizedBox(height: 12),
+        SegmentedButton<int>(
+          segments: [
+            ButtonSegment<int>(
+              value: 0,
+              label: Text(copy.firstTerm),
+            ),
+            ButtonSegment<int>(
+              value: 1,
+              label: Text(copy.secondTerm),
+            ),
+          ],
+          selected: {_term},
+          onSelectionChanged: (selection) {
+            setState(() => _term = selection.first);
+          },
+        ),
+        const SizedBox(height: 12),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final width = constraints.maxWidth < 560
+              ? 560.0
+              : constraints.maxWidth;
+            return SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: SizedBox(
+                width: width,
+                child: Table(
+                  columnWidths: const {
+                    0: FixedColumnWidth(56),
+                    1: FlexColumnWidth(),
+                    2: FlexColumnWidth(),
+                    3: FlexColumnWidth(),
+                    4: FlexColumnWidth(),
+                    5: FlexColumnWidth(),
+                    6: FlexColumnWidth(),
+                  },
+                  border: TableBorder.all(
+                    color: scheme.outlineVariant,
+                    width: 1,
+                  ),
+                  children: [
+                    TableRow(
+                      children: [
+                        _timeHeaderCell(copy.weekdays[0]),
+                        for (int day = 0; day < 6; day++)
+                          _dayHeaderCell(
+                            copy.weekdays[day + 1],
+                            weekDates[day],
+                            day == todayIndex,
+                          ),
+                      ],
+                    ),
+                    for (int period = 0; period < 5; period++)
+                      TableRow(
+                        children: [
+                          _periodCell(period),
+                          for (int day = 0; day < 6; day++)
+                            _gridCell(
+                              grid[period][day],
+                              day == todayIndex,
+                            ),
+                        ],
+                      ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
       ],
+    );
+  }
+
+  Widget _timeHeaderCell(String label) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.all(8),
+      alignment: Alignment.center,
+      child: Text(
+        label,
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+    );
+  }
+
+  Widget _dayHeaderCell(String weekday, DateTime date, bool isToday) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Container(
+      color: isToday ? scheme.primary : null,
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Column(
+        children: [
+          Text(
+            weekday,
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.bold,
+              color: isToday ? scheme.onPrimary : scheme.onSurface,
+            ),
+          ),
+          Text(
+            date.day.toString(),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: isToday
+                  ? scheme.onPrimary
+                  : scheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _periodCell(int period) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(8),
+      alignment: Alignment.center,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            (period + 1).toString(),
+            style: theme.textTheme.titleMedium?.copyWith(
+              color: scheme.onSurfaceVariant,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            _periodTimes[period],
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _gridCell(_Cell? cell, bool isToday) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    if (cell == null) {
+      return Container(
+        height: 72,
+        color: isToday
+            ? const Color(0xFFE4EDFB)
+            : scheme.surfaceContainerLow,
+      );
+    }
+    return Container(
+      height: 72,
+      margin: const EdgeInsets.all(2),
+      padding: const EdgeInsets.all(6),
+      decoration: BoxDecoration(
+        color: const Color(0xFFECF2FE),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            cell.course,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            cell.room,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -259,10 +707,28 @@ class _PlaceholderPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return Center(
       child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Text('${copy.inDevelopment}\n${copy.sampleData}'),
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.construction_outlined,
+              size: 48,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+            const SizedBox(height: 16),
+            Text(
+              copy.inDevelopment,
+              style: theme.textTheme.bodyLarge?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -279,33 +745,54 @@ class _MyPage extends StatelessWidget {
   final AppLanguage selectedLanguage;
   final ValueChanged<AppLanguage> onLanguageChanged;
 
-  static const _languageLabels = {
-    AppLanguage.japanese: '日本語',
-    AppLanguage.chinese: '中文',
-    AppLanguage.english: 'English',
-  };
+  String _label(AppLanguage language) {
+    switch (language) {
+      case AppLanguage.japanese:
+        return '日本語';
+      case AppLanguage.chinese:
+        return '中文';
+      case AppLanguage.english:
+        return 'English';
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        Text(copy.inDevelopment),
+        Text(
+          copy.inDevelopment,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
         const SizedBox(height: 16),
-        Text(copy.language),
+        Text(
+          copy.language,
+          style: theme.textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.bold,
+          ),
+        ),
         const SizedBox(height: 8),
-        TCellGroup(
-          variant: TCellGroupVariant.card,
-          cells: [
-            for (final language in AppLanguage.values)
-              TCell(
-                title: Text(_languageLabels[language]!),
-                note: language == selectedLanguage
-                    ? const Text('✓')
-                    : null,
-                onTap: () => onLanguageChanged(language),
-              ),
-          ],
+        Card(
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            children: [
+              for (int i = 0; i < AppLanguage.values.length; i++) ...[
+                if (i > 0) const Divider(height: 1),
+                ListTile(
+                  title: Text(_label(AppLanguage.values[i])),
+                  trailing: AppLanguage.values[i] == selectedLanguage
+                      ? Icon(Icons.check, color: scheme.primary)
+                      : null,
+                  onTap: () => onLanguageChanged(AppLanguage.values[i]),
+                ),
+              ],
+            ],
+          ),
         ),
       ],
     );

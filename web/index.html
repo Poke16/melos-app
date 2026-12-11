@@ -18,7 +18,7 @@
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="A new Flutter project.">
+  <meta name="description" content="名古屋経済大学の学生ポータル『MELOS』をもっと使いやすくする、学生向け非公式アプリ。">
 
   <!--
     Uncomment the tag below to lay the app out underneath the parts of the
@@ -35,13 +35,13 @@
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="melos_app">
+  <meta name="apple-mobile-web-app-title" content="MELOS">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
 
-  <title>melos_app</title>
+  <title>MELOS</title>
   <link rel="manifest" href="manifest.json">
 </head>
 <body>
@@ -53,6 +53,21 @@
     For more details:
     * https://docs.flutter.dev/platform-integration/web/initialization
   -->
+  <style>
+    #loading-indicator { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #F3F3F3; gap: 16px; }
+    #loading-indicator img { width: 96px; height: 96px; }
+    #loading-indicator p { margin: 0; font-family: sans-serif; font-size: 14px; color: #5F6368; }
+  </style>
+  <div id='loading-indicator'>
+    <img src='emblem.png' alt='名古屋経済大学 校徽'>
+    <p>MELOS を読み込み中…</p>
+  </div>
+  <script>
+    window.addEventListener('flutter-first-frame', function() {
+      var el = document.getElementById('loading-indicator');
+      if (el) el.remove();
+    });
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

@@ -10,7 +10,7 @@ mode: agent
 ## 1 建项目
 在工作区根目录执行 flutter create . 生成项目，项目名 melos_app。保留现有 .gitignore 和 LICENSE，不要覆盖 LICENSE。如 .gitignore 被覆盖，把 GitHub 的 Flutter 模板内容合并回来。
 ## 2 依赖
-pubspec.yaml 加入 tdesign_flutter，用 pub.dev 现行最新稳定版。现行版本类名是单 T 前缀，如 TButton、TCell、TNavBar，不要用旧版 TD 前缀。动手前先查 TDesign Flutter 官方文档确认组件名和用法。
+pubspec.yaml 只用 Flutter Material 3 原生组件，不许加 TDesign 等第三方 UI 套件。动手前先查 Flutter 官方文档确认组件名和用法。
 
 ## 3 应用骨架，默认日文界面
 底部导航五栏：ホーム、時間割、お知らせ、すべて、マイページ。首页：今日课程卡片列，虚构示例数据，课程名、时限、教室、老师各占一行分行展示，绝不挤在一行；休讲补讲提醒条，示例一条；未读通知数徽标。课表页：一周网格骨架，虚构示例数据。通知页、全部功能页、我的页：先做空壳页，标题加占位说明开发中。

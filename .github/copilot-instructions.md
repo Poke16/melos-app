@@ -8,15 +8,15 @@
 - 提交信息一律用中文，写清做了什么。
 
 ## 技术栈
-- Flutter + tdesign_flutter，依赖版本用 pub.dev 现行最新稳定版。
-- 动手写界面代码前，先查 TDesign Flutter 官方文档确认组件名、参数和用法，不要凭记忆编造 API。
-- 控件只用 tdesign_flutter 官方组件，现行单 T 前缀，如 TButton、TCell、TNavBar，不要用旧版 TD 前缀。
-- 不许手写官方组件已有同类控件，如自绘按钮、列表行、导航栏。
+- Flutter Material 3 原生组件，依赖版本用 pub.dev 现行最新稳定版。
+- 动手写界面代码前，先查 Flutter 官方文档确认组件名、参数和用法，不要凭记忆编造 API。
+- 控件只用 Flutter Material 3 原生组件，如 AppBar、Card、NavigationBar、Chip、Badge、ListTile、SegmentedButton，不许引入第三方 UI 套件。
+- 不许手写原生组件已有同类控件，如自绘按钮、列表行、导航栏。
 
 ## 界面与数据
 - 默认日文界面；三语文案集中放在示例文案表里切换，不要把文案散落在各页硬编码。
 - 课程名、时限、教室、老师分行展示，绝不挤在一行。
-- 颜色、圆角、边距只走 DESIGN.md 与主题变量，不许写死颜色值。
+- 颜色、圆角、边距只走 DESIGN.md 与 ColorScheme，不许写死 DESIGN.md 之外的颜色值。
 - 未接真实数据前，所有页面只用虚构示例数据，并注明开发中。
 
 ## 质量

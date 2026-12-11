@@ -32,7 +32,7 @@ MELOS は時間割、休講・補講、お知らせ、履修、レポート、�
 
 ## 技術スタック
 - Flutter（クロスプラットフォーム：iOS / Android / Web を一つのコードで作る）
-- TDesign（tdesign_flutter）：ボタン、カード、リスト、ナビゲーションバーなどの UI 部品
+- Material 3（Flutter 原生 UI）：AppBar、Card、NavigationBar、Chip、Badge、ListTile などの標準部品
 - 言語切替：日本語（既定）/ 中文 / English
 
 ## 三言語対応
@@ -64,9 +64,10 @@ MELOS は時間割、休講・補講、お知らせ、履修、レポート、�
 
 ## ライセンス
 - MIT License。詳細は LICENSE を参照してください。
+- 本ソフトウェアは学生による非公式アプリです。校章の著作権は名古屋経済大学に帰属します。
 
 ## 中文简介
-- melos-app 是为名古屋经济大学学生做的非官方 MELOS 门户应用（开发中），目标是把课表、停课补课、通知、学分与 GPA 等常用信息整理得更易读。第一版先做界面骨架与示例数据，写操作仍走原 MELOS 页面；技术栈为 Flutter + TDesign，支持日文、中文、英文切换。
+- melos-app 是为名古屋经济大学学生做的非官方 MELOS 门户应用（开发中），目标是把课表、停课补课、通知、学分与 GPA 等常用信息整理得更易读。第一版先做界面骨架与示例数据，写操作仍走原 MELOS 页面；技术栈为 Flutter Material 3（原生组件），支持日文、中文、英文切换。本软件是学生自制的非官方应用，校徽版权归名古屋经济大学所有。
 
 ## Introduction in English
-- melos-app is an unofficial student app for the MELOS portal of Nagoya University of Economics (work in progress). It reorganizes timetables, class cancellations, notices, credits, and GPA into a readable cross-platform app built with Flutter and TDesign. The first version is a UI skeleton with sample data only. Write operations still go through the original MELOS pages. The interface supports Japanese, Chinese, and English.
+- melos-app is an unofficial student app for the MELOS portal of Nagoya University of Economics (work in progress). It reorganizes timetables, class cancellations, notices, credits, and GPA into a readable cross-platform app built with Flutter Material 3. The first version is a UI skeleton with sample data only. Write operations still go through the original MELOS pages. The interface supports Japanese, Chinese, and English.
