@@ -18,6 +18,8 @@ class PortalWebViewPage extends StatefulWidget {
     required this.loadFailedMessage,
     required this.loginFailedMessage,
     required this.silentLoginFailedMessage,
+    required this.readScheduleLabel,
+    this.onScheduleHtml,
     this.initialFunction,
     super.key,
   });
@@ -29,6 +31,8 @@ class PortalWebViewPage extends StatefulWidget {
   final String loadFailedMessage;
   final String loginFailedMessage;
   final String silentLoginFailedMessage;
+  final String readScheduleLabel;
+  final ValueChanged<String>? onScheduleHtml;
   final PortalFunction? initialFunction;
 
   @override
@@ -108,9 +112,21 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     })();
   ''';
 
+  bool get _isScheduleFunction => widget.initialFunction?.name == '履修登録状況照会';
+
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(widget.title)),
+    appBar: AppBar(
+      title: Text(widget.title),
+      actions: [
+        if (_isScheduleFunction && widget.onScheduleHtml != null)
+          IconButton(
+            tooltip: widget.readScheduleLabel,
+            onPressed: _captureSchedule,
+            icon: const Icon(Icons.download_outlined),
+          ),
+      ],
+    ),
     body: Column(
       children: [
         if (_externalSite)
@@ -314,6 +330,11 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     if (function == null) return;
     try {
       final outcome = await PortalDeepLinker().open(function, this);
+      if (outcome == PortalNavigationOutcome.arrived &&
+          _isScheduleFunction &&
+          widget.onScheduleHtml != null) {
+        await _captureSchedule();
+      }
       if (outcome == PortalNavigationOutcome.sectionFallback && mounted) {
         _showMessage(
           widget.navigationFallbackMessage.replaceFirst(
@@ -332,6 +353,36 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
         );
       }
     }
+  }
+
+  Future<void> _captureSchedule() async {
+    final controller = _controller;
+    final url = await controller?.getUrl();
+    if (controller == null || url == null || !_isPortalUrl(url)) {
+      _showMessage(widget.loadFailedMessage);
+      return;
+    }
+
+    final result = await controller.callAsyncJavaScript(
+      functionBody: '''
+        const documents = [
+          document,
+          ...Array.from(document.querySelectorAll('iframe'))
+            .map((frame) => frame.contentDocument)
+            .filter((frameDocument) => frameDocument !== null)
+        ];
+        return documents
+          .map((frameDocument) => frameDocument.documentElement?.outerHTML ?? '')
+          .join('\\n');
+      ''',
+    );
+    final html = result?.value;
+    if (html is! String || html.isEmpty) {
+      _showMessage(widget.loadFailedMessage);
+      return;
+    }
+    widget.onScheduleHtml?.call(html);
+    if (mounted) Navigator.of(context).pop();
   }
 
   @override

@@ -3,7 +3,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'models/course_schedule_parser.dart';
 import 'models/portal_nav.dart';
+import 'models/week_grid.dart';
 import 'services/portal_auth.dart';
 import 'widgets/portal_web_view.dart';
 
@@ -37,6 +39,10 @@ class AppCopy {
     required this.clearFailed,
     required this.loginFailed,
     required this.silentLoginFailed,
+    required this.readSchedule,
+    required this.scheduleParseFailed,
+    required this.scheduleEmpty,
+    required this.portalData,
   });
 
   final List<String> navigation;
@@ -60,6 +66,10 @@ class AppCopy {
   final String clearFailed;
   final String loginFailed;
   final String silentLoginFailed;
+  final String readSchedule;
+  final String scheduleParseFailed;
+  final String scheduleEmpty;
+  final String portalData;
 
   static const AppCopy japanese = AppCopy(
     navigation: ['ホーム', '時間割', 'お知らせ', 'すべて', 'マイページ'],
@@ -83,6 +93,10 @@ class AppCopy {
     clearFailed: '削除できませんでした。時間をおいて再度お試しください。',
     loginFailed: 'ログインできませんでした。ポータルで入力内容を確認して、手動で再試行してください。',
     silentLoginFailed: '自動ログインに失敗したため、再試行を停止しました。ポータルで手動ログインしてください。',
+    readSchedule: 'ポータルの時間割を読み取る',
+    scheduleParseFailed: '時間割を読み取れませんでした。表示内容を確認して再試行してください。',
+    scheduleEmpty: 'この学期の授業はありません。',
+    portalData: 'ポータルから読み取ったデータ（端末内のみ）',
   );
 
   static const AppCopy chinese = AppCopy(
@@ -107,6 +121,10 @@ class AppCopy {
     clearFailed: '清除失败，请稍后重试。',
     loginFailed: '登录失败，请在门户中确认输入后手动重试。',
     silentLoginFailed: '静默登录失败，已停止自动重试。请在门户中手动登录。',
+    readSchedule: '读取门户课表',
+    scheduleParseFailed: '无法读取课表，请确认页面内容后重试。',
+    scheduleEmpty: '本学期没有课程。',
+    portalData: '从门户读取的数据（仅保留在本机内存）',
   );
 
   static const AppCopy english = AppCopy(
@@ -132,6 +150,11 @@ class AppCopy {
     loginFailed: 'Login failed. Check the portal and retry manually.',
     silentLoginFailed:
         'Silent login failed. Automatic retries stopped; sign in manually.',
+    readSchedule: 'Read timetable from portal',
+    scheduleParseFailed:
+        'Could not read the timetable. Check the page and retry.',
+    scheduleEmpty: 'There are no classes for this semester.',
+    portalData: 'Read from the portal (kept in device memory only)',
   );
 
   static AppCopy of(AppLanguage language) {
@@ -163,6 +186,35 @@ class MelosApp extends StatefulWidget {
 class _MelosAppState extends State<MelosApp> {
   AppLanguage _language = AppLanguage.japanese;
   int _selectedTab = 0;
+  List<CourseEntry>? _portalCourses;
+  String? _scheduleError;
+
+  void _readSchedule(String html) {
+    final copy = AppCopy.of(_language);
+    try {
+      final courses = CourseScheduleParser().parse(html);
+      setState(() {
+        _portalCourses = courses;
+        _scheduleError = null;
+      });
+    } on ScheduleParseException {
+      setState(() {
+        _portalCourses = const [];
+        _scheduleError = copy.scheduleParseFailed;
+      });
+    }
+  }
+
+  void _startScheduleRead(BuildContext context, AppCopy copy) {
+    setState(() {
+      _portalCourses = null;
+      _scheduleError = null;
+    });
+    final function = portalFunctions.firstWhere(
+      (item) => item.name == '履修登録状況照会',
+    );
+    _openPortal(context, copy, function: function);
+  }
 
   void _openPortal(
     BuildContext context,
@@ -179,6 +231,8 @@ class _MelosAppState extends State<MelosApp> {
           loadFailedMessage: copy.portalLoadFailed,
           loginFailedMessage: copy.loginFailed,
           silentLoginFailedMessage: copy.silentLoginFailed,
+          readScheduleLabel: copy.readSchedule,
+          onScheduleHtml: _readSchedule,
           initialFunction: function,
         ),
       ),
@@ -230,7 +284,12 @@ class _MelosAppState extends State<MelosApp> {
               copy: copy,
               onShowNotices: () => setState(() => _selectedTab = 2),
             ),
-            _TimetablePage(copy: copy),
+            _TimetablePage(
+              copy: copy,
+              courses: _portalCourses,
+              scheduleError: _scheduleError,
+              onReadSchedule: () => _startScheduleRead(context, copy),
+            ),
             _PlaceholderPage(copy: copy),
             _AllFunctionsPage(
               copy: copy,
@@ -454,20 +513,25 @@ class _LessonCard extends StatelessWidget {
   }
 }
 
-/// 架空サンプル1コマ: (科目名, 教室)。空きコマは null。
-typedef _Cell = ({String course, String room});
-
 class _TimetablePage extends StatefulWidget {
-  const _TimetablePage({required this.copy});
+  const _TimetablePage({
+    required this.copy,
+    required this.courses,
+    required this.scheduleError,
+    required this.onReadSchedule,
+  });
 
   final AppCopy copy;
+  final List<CourseEntry>? courses;
+  final String? scheduleError;
+  final VoidCallback onReadSchedule;
 
   @override
   State<_TimetablePage> createState() => _TimetablePageState();
 }
 
 class _TimetablePageState extends State<_TimetablePage> {
-  int _term = 0;
+  AcademicTerm _term = AcademicTerm.first;
 
   static const _periodTimes = [
     '09:30–11:00',
@@ -477,76 +541,58 @@ class _TimetablePageState extends State<_TimetablePage> {
     '16:40–18:10',
   ];
 
-  static const List<List<_Cell?>> _firstTermGrid = [
-    [
-      (course: '架空科目 A', room: '架空教室 101'),
-      null,
-      (course: '架空科目 C', room: '架空教室 303'),
-      null,
-      (course: '架空科目 D', room: '架空教室 404'),
-      null,
-    ],
-    [
-      null,
-      (course: '架空科目 E', room: '架空教室 505'),
-      null,
-      (course: '架空科目 F', room: '架空教室 101'),
-      null,
-      (course: '架空科目 G', room: '架空教室 202'),
-    ],
-    [
-      (course: '架空科目 B', room: '架空教室 202'),
-      null,
-      (course: '架空科目 H', room: '架空教室 303'),
-      null,
-      (course: '架空科目 I', room: '架空教室 404'),
-      null,
-    ],
-    [
-      null,
-      (course: '架空科目 J', room: '架空教室 505'),
-      (course: '架空科目 A', room: '架空教室 101'),
-      null,
-      null,
-      null,
-    ],
-    [null, null, null, null, (course: '架空科目 B', room: '架空教室 202'), null],
-  ];
-
-  static const List<List<_Cell?>> _secondTermGrid = [
-    [
-      null,
-      (course: '架空科目 C', room: '架空教室 303'),
-      null,
-      (course: '架空科目 A', room: '架空教室 101'),
-      null,
-      (course: '架空科目 B', room: '架空教室 202'),
-    ],
-    [
-      (course: '架空科目 D', room: '架空教室 404'),
-      null,
-      (course: '架空科目 F', room: '架空教室 101'),
-      null,
-      null,
-      null,
-    ],
-    [
-      null,
-      null,
-      (course: '架空科目 G', room: '架空教室 202'),
-      null,
-      (course: '架空科目 E', room: '架空教室 505'),
-      null,
-    ],
-    [
-      (course: '架空科目 H', room: '架空教室 303'),
-      null,
-      null,
-      (course: '架空科目 J', room: '架空教室 505'),
-      null,
-      (course: '架空科目 I', room: '架空教室 404'),
-    ],
-    [null, (course: '架空科目 B', room: '架空教室 202'), null, null, null, null],
+  static const _sampleCourses = <CourseEntry>[
+    CourseEntry(
+      weekday: 1,
+      period: 1,
+      name: '架空地域政策学',
+      room: '架空教室 101',
+      teacher: '架空担当教員 A',
+    ),
+    CourseEntry(
+      weekday: 1,
+      period: 1,
+      name: '架空統計入門',
+      room: '架空教室 202',
+      teacher: '架空担当教員 B',
+    ),
+    CourseEntry(
+      weekday: 3,
+      period: 2,
+      name: '架空データ分析演習',
+      room: '架空教室 303',
+      teacher: '架空担当教員 C',
+    ),
+    CourseEntry(
+      weekday: 6,
+      period: 4,
+      name: '架空土曜演習',
+      room: '架空教室 404',
+      teacher: '架空担当教員 D',
+    ),
+    CourseEntry(
+      weekday: 5,
+      period: 2,
+      name: '架空地域における持続可能な観光計画のための政策分析演習',
+      room: '架空教室 707',
+      teacher: '架空担当教員 G',
+    ),
+    CourseEntry(
+      weekday: 1,
+      period: 1,
+      name: '架空プロジェクト実践',
+      room: '架空教室 505',
+      teacher: '架空担当教員 E',
+      term: AcademicTerm.second,
+    ),
+    CourseEntry(
+      weekday: 4,
+      period: 3,
+      name: '架空地域調査法',
+      room: '架空教室 606',
+      teacher: '架空担当教員 F',
+      term: AcademicTerm.second,
+    ),
   ];
 
   @override
@@ -554,7 +600,9 @@ class _TimetablePageState extends State<_TimetablePage> {
     final copy = widget.copy;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final grid = _term == 0 ? _firstTermGrid : _secondTermGrid;
+    final allCourses = widget.courses ?? _sampleCourses;
+    final termCourses = allCourses.where((course) => course.term == _term);
+    final grid = buildWeekGrid(termCourses.toList());
     final now = DateTime.now();
     final monday = now.subtract(Duration(days: now.weekday - 1));
     final todayIndex = now.weekday - 1;
@@ -567,16 +615,28 @@ class _TimetablePageState extends State<_TimetablePage> {
       padding: const EdgeInsets.all(16),
       children: [
         Text(
-          copy.sampleData,
+          widget.courses == null ? copy.sampleData : copy.portalData,
           style: theme.textTheme.bodySmall?.copyWith(
             color: scheme.onSurfaceVariant,
           ),
         ),
         const SizedBox(height: 12),
-        SegmentedButton<int>(
+        OutlinedButton.icon(
+          onPressed: widget.onReadSchedule,
+          icon: const Icon(Icons.refresh),
+          label: Text(copy.readSchedule),
+        ),
+        const SizedBox(height: 12),
+        SegmentedButton<AcademicTerm>(
           segments: [
-            ButtonSegment<int>(value: 0, label: Text(copy.firstTerm)),
-            ButtonSegment<int>(value: 1, label: Text(copy.secondTerm)),
+            ButtonSegment<AcademicTerm>(
+              value: AcademicTerm.first,
+              label: Text(copy.firstTerm),
+            ),
+            ButtonSegment<AcademicTerm>(
+              value: AcademicTerm.second,
+              label: Text(copy.secondTerm),
+            ),
           ],
           selected: {_term},
           onSelectionChanged: (selection) {
@@ -584,55 +644,70 @@ class _TimetablePageState extends State<_TimetablePage> {
           },
         ),
         const SizedBox(height: 12),
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final width = constraints.maxWidth < 560
-                ? 560.0
-                : constraints.maxWidth;
-            return SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: SizedBox(
-                width: width,
-                child: Table(
-                  columnWidths: const {
-                    0: FixedColumnWidth(56),
-                    1: FlexColumnWidth(),
-                    2: FlexColumnWidth(),
-                    3: FlexColumnWidth(),
-                    4: FlexColumnWidth(),
-                    5: FlexColumnWidth(),
-                    6: FlexColumnWidth(),
-                  },
-                  border: TableBorder.all(
-                    color: scheme.outlineVariant,
-                    width: 1,
-                  ),
-                  children: [
-                    TableRow(
-                      children: [
-                        _timeHeaderCell(copy.weekdays[0]),
-                        for (int day = 0; day < 6; day++)
-                          _dayHeaderCell(
-                            copy.weekdays[day + 1],
-                            weekDates[day],
-                            day == todayIndex,
-                          ),
-                      ],
+        if (widget.scheduleError case final error?)
+          Card(
+            child: ListTile(
+              leading: Icon(Icons.error_outline, color: scheme.error),
+              title: Text(error),
+            ),
+          )
+        else if (widget.courses != null && termCourses.isEmpty)
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.event_busy_outlined),
+              title: Text(copy.scheduleEmpty),
+            ),
+          )
+        else
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final width = constraints.maxWidth < 560
+                  ? 560.0
+                  : constraints.maxWidth;
+              return SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: SizedBox(
+                  width: width,
+                  child: Table(
+                    columnWidths: const {
+                      0: FixedColumnWidth(56),
+                      1: FlexColumnWidth(),
+                      2: FlexColumnWidth(),
+                      3: FlexColumnWidth(),
+                      4: FlexColumnWidth(),
+                      5: FlexColumnWidth(),
+                      6: FlexColumnWidth(),
+                    },
+                    border: TableBorder.all(
+                      color: scheme.outlineVariant,
+                      width: 1,
                     ),
-                    for (int period = 0; period < 5; period++)
+                    children: [
                       TableRow(
                         children: [
-                          _periodCell(period),
+                          _timeHeaderCell(copy.weekdays[0]),
                           for (int day = 0; day < 6; day++)
-                            _gridCell(grid[period][day], day == todayIndex),
+                            _dayHeaderCell(
+                              copy.weekdays[day + 1],
+                              weekDates[day],
+                              day == todayIndex,
+                            ),
                         ],
                       ),
-                  ],
+                      for (int period = 0; period < kPeriods; period++)
+                        TableRow(
+                          children: [
+                            _periodCell(period),
+                            for (int day = 0; day < kWeekdays; day++)
+                              _gridCell(grid[period][day], day == todayIndex),
+                          ],
+                        ),
+                    ],
+                  ),
                 ),
-              ),
-            );
-          },
-        ),
+              );
+            },
+          ),
       ],
     );
   }
@@ -707,17 +782,17 @@ class _TimetablePageState extends State<_TimetablePage> {
     );
   }
 
-  Widget _gridCell(_Cell? cell, bool isToday) {
+  Widget _gridCell(List<CourseEntry> courses, bool isToday) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    if (cell == null) {
+    if (courses.isEmpty) {
       return Container(
-        height: 72,
+        constraints: const BoxConstraints(minHeight: 88),
         color: isToday ? const Color(0xFFE4EDFB) : scheme.surfaceContainerLow,
       );
     }
     return Container(
-      height: 72,
+      constraints: const BoxConstraints(minHeight: 88),
       margin: const EdgeInsets.all(2),
       padding: const EdgeInsets.all(6),
       decoration: BoxDecoration(
@@ -727,23 +802,26 @@ class _TimetablePageState extends State<_TimetablePage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            cell.course,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.bodySmall?.copyWith(
-              fontWeight: FontWeight.w500,
+          for (int index = 0; index < courses.length; index++) ...[
+            if (index > 0) const Divider(height: 8),
+            Text(
+              courses[index].name,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.bold,
+              ),
             ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            cell.room,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: scheme.onSurfaceVariant,
+            const SizedBox(height: 4),
+            Text(
+              courses[index].room,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );
