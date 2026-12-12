@@ -4,16 +4,14 @@
 // 注意：原稿自带的 main() 自测存在空安全编译错误，
 // 已改写为 test 框架断言测试，不再保留 main()。
 
-enum AccessType {
-  jsClick,
-  external,
-  noPermission,
-}
+enum AccessType { jsClick, external, noPermission }
 
 class PortalFunction {
   final String tabId;
   final String sectionName;
   final String name;
+  final String childTarget;
+  final String arrivalTitle;
   final AccessType access;
   final String? externalUrl;
 
@@ -21,14 +19,20 @@ class PortalFunction {
     required this.tabId,
     required this.sectionName,
     required this.name,
+    String? childTarget,
+    String? arrivalTitle,
     required this.access,
     this.externalUrl,
-  });
+  }) : childTarget = childTarget ?? name,
+       arrivalTitle = arrivalTitle ?? name;
 }
 
 /// 校园门户主页
 const String portalBaseUrl =
     'https://melos-s.nagoya-ku.ac.jp/campusweb/campusportal.do';
+
+String portalSectionUrl(String tabId) =>
+    '$portalBaseUrl?page=main&tabId=$tabId';
 
 /// 校园门户功能导航表
 const List<PortalFunction> portalFunctions = [
@@ -106,7 +110,7 @@ const List<PortalFunction> portalFunctions = [
   PortalFunction(
     tabId: 'rs',
     sectionName: '履修',
-    name: '资格自己判定',
+    name: '資格自己判定',
     access: AccessType.jsClick,
   ),
 
@@ -135,19 +139,19 @@ const List<PortalFunction> portalFunctions = [
   // 休補 kh
   PortalFunction(
     tabId: 'kh',
-    sectionName: '休補',
+    sectionName: '休補・スケジュール',
     name: 'スケジュール管理',
     access: AccessType.jsClick,
   ),
   PortalFunction(
     tabId: 'kh',
-    sectionName: '休補',
+    sectionName: '休補・スケジュール',
     name: '休講補講参照',
     access: AccessType.jsClick,
   ),
   PortalFunction(
     tabId: 'kh',
-    sectionName: '休補',
+    sectionName: '休補・スケジュール',
     name: '施設利用状況参照',
     access: AccessType.jsClick,
   ),
@@ -273,6 +277,16 @@ const List<PortalFunction> portalFunctions = [
   ),
 ];
 
+/// 门户内点击后会离开门户域名的功能；目标 URL 由门户自身提供。
+const List<PortalFunction> externalPortalFunctions = [
+  PortalFunction(
+    tabId: 're',
+    sectionName: '就職',
+    name: '求人検索',
+    access: AccessType.external,
+  ),
+];
+
 /// 导航步骤
 class Step {
   final String description;
@@ -288,34 +302,30 @@ List<Step> navSteps(PortalFunction fn) {
   switch (fn.access) {
     case AccessType.jsClick:
       return [
-        Step(
-          '打开栏目地址：'
-          '$portalBaseUrl?page=main&tabId=${fn.tabId}',
-        ),
-        Step('在页面内点击子功能：${fn.name}'),
-        Step('校验页面标题等于：${fn.name}'),
+        Step('打开栏目地址：${portalSectionUrl(fn.tabId)}'),
+        Step('在页面内点击子功能：${fn.childTarget}'),
+        Step('校验页面标题等于：${fn.arrivalTitle}'),
       ];
 
     case AccessType.external:
-      if (fn.externalUrl == null || fn.externalUrl!.isEmpty) {
-        throw ArgumentError(
-          '外部功能 ${fn.name} 必须提供 externalUrl',
-        );
+      final url = fn.externalUrl;
+      if (url != null && url.isNotEmpty) {
+        return [Step('打开外部地址：$url')];
       }
       return [
-        Step('打开外部地址：${fn.externalUrl}'),
+        Step('打开栏目地址：${portalSectionUrl(fn.tabId)}'),
+        Step('点击门户中的外部功能：${fn.childTarget}'),
+        Step('标识外部网站：${fn.name}'),
       ];
 
     case AccessType.noPermission:
-      return [
-        Step('提示无权限：${fn.name}'),
-      ];
+      return [Step('提示无权限：${fn.name}')];
   }
 }
 
 /// 按功能名称查找
 PortalFunction? findFunction(String name) {
-  for (final fn in portalFunctions) {
+  for (final fn in [...portalFunctions, ...externalPortalFunctions]) {
     if (fn.name == name) {
       return fn;
     }

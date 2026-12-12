@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'models/portal_nav.dart';
 import 'services/portal_auth.dart';
 import 'widgets/portal_web_view.dart';
 
@@ -27,6 +28,9 @@ class AppCopy {
     required this.firstTerm,
     required this.secondTerm,
     required this.openPortal,
+    required this.externalSite,
+    required this.noPermission,
+    required this.navigationFallback,
     required this.portalLoadFailed,
     required this.clearCredentials,
     required this.credentialsCleared,
@@ -47,6 +51,9 @@ class AppCopy {
   final String firstTerm;
   final String secondTerm;
   final String openPortal;
+  final String externalSite;
+  final String noPermission;
+  final String navigationFallback;
   final String portalLoadFailed;
   final String clearCredentials;
   final String credentialsCleared;
@@ -67,6 +74,9 @@ class AppCopy {
     firstTerm: '前期',
     secondTerm: '後期',
     openPortal: 'ポータルを開く',
+    externalSite: '外部サイト',
+    noPermission: '権限がありません',
+    navigationFallback: 'メニュー画面を開きました。「{function}」を選択してください。',
     portalLoadFailed: 'ポータルを読み込めませんでした。通信状態をご確認ください。',
     clearCredentials: 'ログアウトして認証情報を消去',
     credentialsCleared: '端末内の認証情報とポータルセッションを削除しました。',
@@ -88,6 +98,9 @@ class AppCopy {
     firstTerm: '前学期',
     secondTerm: '后学期',
     openPortal: '校园门户',
+    externalSite: '外部网站',
+    noPermission: '无访问权限',
+    navigationFallback: '已打开栏目页，请点击“{function}”。',
     portalLoadFailed: '无法加载校园门户，请检查网络连接。',
     clearCredentials: '退出并清除凭据',
     credentialsCleared: '已清除本机凭据和门户会话。',
@@ -109,6 +122,9 @@ class AppCopy {
     firstTerm: 'First semester',
     secondTerm: 'Second semester',
     openPortal: 'Campus portal',
+    externalSite: 'External site',
+    noPermission: 'Not available with this account',
+    navigationFallback: 'Opened the section. Select “{function}” to continue.',
     portalLoadFailed: 'Could not load the portal. Check your connection.',
     clearCredentials: 'Sign out and clear credentials',
     credentialsCleared: 'Credentials and portal session were cleared.',
@@ -147,6 +163,27 @@ class MelosApp extends StatefulWidget {
 class _MelosAppState extends State<MelosApp> {
   AppLanguage _language = AppLanguage.japanese;
   int _selectedTab = 0;
+
+  void _openPortal(
+    BuildContext context,
+    AppCopy copy, {
+    PortalFunction? function,
+  }) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => PortalWebViewPage(
+          credentials: widget.credentialStore,
+          title: function?.name ?? copy.openPortal,
+          externalSiteLabel: copy.externalSite,
+          navigationFallbackMessage: copy.navigationFallback,
+          loadFailedMessage: copy.portalLoadFailed,
+          loginFailedMessage: copy.loginFailed,
+          silentLoginFailedMessage: copy.silentLoginFailed,
+          initialFunction: function,
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -195,23 +232,15 @@ class _MelosAppState extends State<MelosApp> {
             ),
             _TimetablePage(copy: copy),
             _PlaceholderPage(copy: copy),
-            _PlaceholderPage(copy: copy),
+            _AllFunctionsPage(
+              copy: copy,
+              onOpenFunction: (function) =>
+                  _openPortal(context, copy, function: function),
+            ),
             _MyPage(
               copy: copy,
               selectedLanguage: _language,
-              onOpenPortal: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => PortalWebViewPage(
-                      credentials: widget.credentialStore,
-                      title: copy.openPortal,
-                      loadFailedMessage: copy.portalLoadFailed,
-                      loginFailedMessage: copy.loginFailed,
-                      silentLoginFailedMessage: copy.silentLoginFailed,
-                    ),
-                  ),
-                );
-              },
+              onOpenPortal: () => _openPortal(context, copy),
               onClearCredentials: () => clearPortalCredentials(
                 credentials: widget.credentialStore,
                 session: widget.sessionCleaner,
@@ -751,6 +780,74 @@ class _PlaceholderPage extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _AllFunctionsPage extends StatelessWidget {
+  const _AllFunctionsPage({required this.copy, required this.onOpenFunction});
+
+  final AppCopy copy;
+  final ValueChanged<PortalFunction> onOpenFunction;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final groups = <String, List<PortalFunction>>{};
+    for (final function in [...portalFunctions, ...externalPortalFunctions]) {
+      groups.putIfAbsent(function.sectionName, () => []).add(function);
+    }
+
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Text(
+          copy.sampleData,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 12),
+        for (final group in groups.entries) ...[
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              group.key,
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+          Card(
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              children: [
+                for (var index = 0; index < group.value.length; index++) ...[
+                  if (index > 0) const Divider(height: 1),
+                  _functionTile(group.value[index]),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
+      ],
+    );
+  }
+
+  Widget _functionTile(PortalFunction function) {
+    final unavailable = function.access == AccessType.noPermission;
+    final subtitle = switch (function.access) {
+      AccessType.external => copy.externalSite,
+      AccessType.noPermission => copy.noPermission,
+      AccessType.jsClick => null,
+    };
+    return ListTile(
+      title: Text(function.name),
+      subtitle: subtitle == null ? null : Text(subtitle),
+      enabled: !unavailable,
+      trailing: unavailable ? null : const Icon(Icons.chevron_right),
+      onTap: unavailable ? null : () => onOpenFunction(function),
     );
   }
 }

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:melos_app/models/portal_nav.dart';
 
@@ -27,8 +29,10 @@ void main() {
         .where((f) => f.access == AccessType.noPermission)
         .toList();
     expect(restricted.length, 2);
-    expect(restricted.map((f) => f.name).toSet(),
-        {'教職・資格関連科目修得状況確認', '自己評価シート入力'});
+    expect(restricted.map((f) => f.name).toSet(), {
+      '教職・資格関連科目修得状況確認',
+      '自己評価シート入力',
+    });
   });
 
   test('直达功能（jsClick）生成 3 步导航', () {
@@ -56,7 +60,7 @@ void main() {
 
   test('补录的两条履修功能在表内', () {
     final a = findFunction('自己判定');
-    final b = findFunction('资格自己判定');
+    final b = findFunction('資格自己判定');
     expect(a, isNotNull);
     expect(a!.tabId, 'rs');
     expect(a.access, AccessType.jsClick);
@@ -69,14 +73,18 @@ void main() {
     expect(findFunction('不存在的功能'), isNull);
   });
 
-  test('外部功能未提供地址时抛错', () {
+  test('映射中的外部功能通过门户栏目和子项到达', () {
     const fn = PortalFunction(
       tabId: 're',
       sectionName: '就職',
       name: '求人検索',
       access: AccessType.external,
     );
-    expect(() => navSteps(fn), throwsArgumentError);
+    final steps = navSteps(fn);
+    expect(steps.length, 3);
+    expect(steps[0].description, contains('tabId=re'));
+    expect(steps[1].description, contains('求人検索'));
+    expect(steps[2].description, contains('外部'));
   });
 
   test('外部功能提供地址时生成 1 步', () {
@@ -104,15 +112,44 @@ void main() {
       'kj',
       're',
       'my',
-      'ot'
+      'ot',
     };
     for (final fn in portalFunctions) {
-      expect(knownTabIds.contains(fn.tabId), isTrue,
-          reason: '未知 tabId：${fn.tabId}（${fn.name}）');
+      expect(
+        knownTabIds.contains(fn.tabId),
+        isTrue,
+        reason: '未知 tabId：${fn.tabId}（${fn.name}）',
+      );
       expect(fn.sectionName, isNotEmpty);
       expect(fn.name, isNotEmpty);
+      expect(fn.childTarget, isNotEmpty);
+      expect(fn.arrivalTitle, isNotEmpty);
     }
     final names = portalFunctions.map((f) => f.name).toList();
     expect(names.toSet().length, names.length);
+  });
+
+  test('portal mapping rows stay aligned with the documentation', () {
+    final document = File('docs/portal-mapping.md').readAsStringSync();
+    final documentedRows = document
+        .split('\n')
+        .where(
+          (line) => RegExp(
+            r'^\| [^|]+ \| (gk|rs|aa|si|kh|sb|en|kj|re|my|ot) \|',
+          ).hasMatch(line),
+        )
+        .toList();
+    expect(documentedRows.length, portalFunctions.length);
+    for (final fn in portalFunctions) {
+      expect(
+        document,
+        contains(
+          '| ${fn.sectionName} | ${fn.tabId} | ${fn.childTarget} | '
+          '${fn.arrivalTitle} |',
+        ),
+        reason: 'Missing mapping documentation for ${fn.name}',
+      );
+    }
+    expect(externalPortalFunctions.map((fn) => fn.name), contains('求人検索'));
   });
 }

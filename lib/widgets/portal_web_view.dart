@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 // ignore: deprecated_member_use
@@ -6,28 +7,36 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../models/portal_nav.dart';
 import '../services/portal_auth.dart';
+import '../services/portal_navigation.dart';
 
 class PortalWebViewPage extends StatefulWidget {
   const PortalWebViewPage({
     required this.credentials,
     required this.title,
+    required this.externalSiteLabel,
+    required this.navigationFallbackMessage,
     required this.loadFailedMessage,
     required this.loginFailedMessage,
     required this.silentLoginFailedMessage,
+    this.initialFunction,
     super.key,
   });
 
   final CredentialStore credentials;
   final String title;
+  final String externalSiteLabel;
+  final String navigationFallbackMessage;
   final String loadFailedMessage;
   final String loginFailedMessage;
   final String silentLoginFailedMessage;
+  final PortalFunction? initialFunction;
 
   @override
   State<PortalWebViewPage> createState() => _PortalWebViewPageState();
 }
 
-class _PortalWebViewPageState extends State<PortalWebViewPage> {
+class _PortalWebViewPageState extends State<PortalWebViewPage>
+    implements PortalNavigationController {
   static final _random = Random.secure();
 
   final _bridgeToken = List<String>.generate(
@@ -41,7 +50,12 @@ class _PortalWebViewPageState extends State<PortalWebViewPage> {
   PortalCredentials? _pendingCredentials;
   bool _awaitingManualLogin = false;
   bool _silentLoginInProgress = false;
+  bool _navigationStarted = false;
+  bool _externalSite = false;
   String? _lastPageState;
+  Uri? _currentUrl;
+  Completer<void>? _sectionLoadCompleter;
+  final _urlChanges = StreamController<Uri?>.broadcast();
 
   static const _pageObserver = r'''
     (() => {
@@ -97,55 +111,91 @@ class _PortalWebViewPageState extends State<PortalWebViewPage> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: Text(widget.title)),
-    body: InAppWebView(
-      initialUrlRequest: URLRequest(url: WebUri(portalBaseUrl)),
-      initialSettings: InAppWebViewSettings(
-        javaScriptEnabled: true,
-        useShouldOverrideUrlLoading: true,
-      ),
-      onWebViewCreated: (controller) {
-        _controller = controller;
-        controller.addJavaScriptHandler(
-          handlerName: 'portalCredentialsSubmitted',
-          callback: _captureCredentials,
-        );
-        controller.addJavaScriptHandler(
-          handlerName: 'portalPageState',
-          callback: _onPageState,
-        );
-      },
-      shouldOverrideUrlLoading: (controller, action) async {
-        final uri = action.request.url;
-        if (uri == null || _isPortalUrl(uri)) {
-          return NavigationActionPolicy.ALLOW;
-        }
-        if (uri.scheme == 'https' || uri.scheme == 'http') {
-          return NavigationActionPolicy.ALLOW;
-        }
-        return NavigationActionPolicy.CANCEL;
-      },
-      onLoadStop: (controller, url) async {
-        if (url != null && _isPortalUrl(url)) {
-          _lastPageState = null;
-          await controller.evaluateJavascript(
-            source: _pageObserver.replaceFirst(
-              '__BRIDGE_TOKEN__',
-              _bridgeToken,
+    body: Column(
+      children: [
+        if (_externalSite)
+          Card(
+            margin: const EdgeInsets.all(8),
+            child: ListTile(
+              leading: const Icon(Icons.open_in_new),
+              title: Text(widget.externalSiteLabel),
             ),
-          );
-          await controller.evaluateJavascript(
-            source: _credentialListener.replaceFirst(
-              '__BRIDGE_TOKEN__',
-              _bridgeToken,
+          ),
+        Expanded(
+          child: InAppWebView(
+            initialUrlRequest: URLRequest(url: WebUri(portalBaseUrl)),
+            initialSettings: InAppWebViewSettings(
+              javaScriptEnabled: true,
+              useShouldOverrideUrlLoading: true,
+              supportMultipleWindows: true,
             ),
-          );
-        }
-      },
-      onReceivedError: (controller, request, error) {
-        if (request.isForMainFrame == true) {
-          _showMessage(widget.loadFailedMessage);
-        }
-      },
+            onWebViewCreated: (controller) {
+              _controller = controller;
+              controller.addJavaScriptHandler(
+                handlerName: 'portalCredentialsSubmitted',
+                callback: _captureCredentials,
+              );
+              controller.addJavaScriptHandler(
+                handlerName: 'portalPageState',
+                callback: _onPageState,
+              );
+            },
+            shouldOverrideUrlLoading: (controller, action) async {
+              final uri = action.request.url;
+              if (uri == null || _isPortalUrl(uri)) {
+                return NavigationActionPolicy.ALLOW;
+              }
+              if (uri.scheme == 'https' || uri.scheme == 'http') {
+                return NavigationActionPolicy.ALLOW;
+              }
+              return NavigationActionPolicy.CANCEL;
+            },
+            onCreateWindow: (controller, action) async {
+              final url = action.request.url;
+              if (url == null ||
+                  (url.scheme != 'https' && url.scheme != 'http')) {
+                return false;
+              }
+              await controller.loadUrl(urlRequest: action.request);
+              return true;
+            },
+            onLoadStart: (controller, url) {
+              _currentUrl = url;
+              _urlChanges.add(url);
+              if (url != null) {
+                final external = !_isPortalUrl(url);
+                if (external != _externalSite && mounted) {
+                  setState(() => _externalSite = external);
+                }
+              }
+            },
+            onLoadStop: (controller, url) async {
+              if (url != null && _isPortalUrl(url)) {
+                _sectionLoadCompleter?.complete();
+                _sectionLoadCompleter = null;
+                _lastPageState = null;
+                await controller.evaluateJavascript(
+                  source: _pageObserver.replaceFirst(
+                    '__BRIDGE_TOKEN__',
+                    _bridgeToken,
+                  ),
+                );
+                await controller.evaluateJavascript(
+                  source: _credentialListener.replaceFirst(
+                    '__BRIDGE_TOKEN__',
+                    _bridgeToken,
+                  ),
+                );
+              }
+            },
+            onReceivedError: (controller, request, error) {
+              if (request.isForMainFrame == true) {
+                _showMessage(widget.loadFailedMessage);
+              }
+            },
+          ),
+        ),
+      ],
     ),
   );
 
@@ -199,6 +249,10 @@ class _PortalWebViewPageState extends State<PortalWebViewPage> {
         _pendingCredentials = null;
         _awaitingManualLogin = false;
         if (pending != null) await widget.credentials.write(pending);
+        if (widget.initialFunction != null && !_navigationStarted) {
+          _navigationStarted = true;
+          await _openInitialFunction();
+        }
       case PortalPageState.authenticating:
         return null;
       case PortalPageState.login:
@@ -255,6 +309,158 @@ class _PortalWebViewPageState extends State<PortalWebViewPage> {
     }
   }
 
+  Future<void> _openInitialFunction() async {
+    final function = widget.initialFunction;
+    if (function == null) return;
+    try {
+      final outcome = await PortalDeepLinker().open(function, this);
+      if (outcome == PortalNavigationOutcome.sectionFallback && mounted) {
+        _showMessage(
+          widget.navigationFallbackMessage.replaceFirst(
+            '{function}',
+            function.childTarget,
+          ),
+        );
+      }
+    } on TimeoutException {
+      if (mounted) {
+        _showMessage(
+          widget.navigationFallbackMessage.replaceFirst(
+            '{function}',
+            function.childTarget,
+          ),
+        );
+      }
+    }
+  }
+
+  @override
+  Future<void> loadSection(String tabId) async {
+    final controller = _controller;
+    if (controller == null) {
+      throw StateError('Portal WebView is not ready.');
+    }
+    final completer = Completer<void>();
+    _sectionLoadCompleter = completer;
+    try {
+      await controller.loadUrl(
+        urlRequest: URLRequest(url: WebUri(portalSectionUrl(tabId))),
+      );
+      await completer.future.timeout(const Duration(seconds: 20));
+    } finally {
+      if (identical(_sectionLoadCompleter, completer)) {
+        _sectionLoadCompleter = null;
+      }
+    }
+  }
+
+  @override
+  Future<bool> clickChild(String target) async {
+    final result = await _controller?.callAsyncJavaScript(
+      functionBody: '''
+        const normalize = (value) => value.replace(/\\s+/g, ' ').trim();
+        const docs = [
+          document,
+          ...Array.from(document.querySelectorAll('iframe'))
+            .map((frame) => frame.contentDocument)
+            .filter((frameDocument) => frameDocument !== null)
+        ];
+        const selectors =
+          'a,button,[role="button"],[role="menuitem"],[onclick],input[type="button"],input[type="submit"]';
+        const matches = docs.flatMap((frameDocument) =>
+          Array.from(frameDocument.querySelectorAll(selectors)).filter((item) =>
+            item.getClientRects().length > 0 &&
+            normalize(item.innerText || item.value || '') === normalize(target)
+          )
+        );
+        if (matches.length !== 1) return false;
+        matches[0].click();
+        return true;
+      ''',
+      arguments: {'target': target},
+    );
+    return result?.value == true;
+  }
+
+  @override
+  Future<bool> waitForTitle(String title) async {
+    final result = await _controller?.callAsyncJavaScript(
+      functionBody: '''
+        const normalize = (value) => value.replace(/\\s+/g, ' ').trim();
+        const expected = normalize(title);
+        const docs = [
+          document,
+          ...Array.from(document.querySelectorAll('iframe'))
+            .map((frame) => frame.contentDocument)
+            .filter((frameDocument) => frameDocument !== null)
+        ];
+        const matches = () => docs.some((frameDocument) =>
+          normalize(frameDocument.title || '') === expected ||
+          Array.from(frameDocument.querySelectorAll(
+            'h1,h2,h3,[role="heading"],.portlet-title,.page-title'
+          )).some((item) => normalize(item.innerText || '') === expected)
+        );
+        if (matches()) return true;
+        return await new Promise((resolve) => {
+          const observers = [];
+          let complete = false;
+          const finish = (matched) => {
+            if (complete) return;
+            complete = true;
+            observers.forEach((observer) => observer.disconnect());
+            clearTimeout(timeout);
+            resolve(matched);
+          };
+          const check = () => {
+            if (matches()) finish(true);
+          };
+          for (const frameDocument of docs) {
+            const observer = new MutationObserver(check);
+            observer.observe(frameDocument.documentElement, {
+              childList: true,
+              subtree: true,
+              characterData: true
+            });
+            observers.push(observer);
+          }
+          const timeout = setTimeout(() => finish(false), 8000);
+          check();
+        });
+      ''',
+      arguments: {'title': title},
+    );
+    return result?.value == true;
+  }
+
+  @override
+  Future<bool> waitForExternalDestination() async {
+    final current = _currentUrl;
+    if (current != null && !_isPortalUrl(current)) return true;
+    final loadedExternalFrame = await _controller?.evaluateJavascript(
+      source: '''
+        Array.from(document.querySelectorAll('iframe')).some((frame) => {
+          const frameUrl = frame.src.toLowerCase();
+          const isHttp = frameUrl.startsWith('http://') ||
+            frameUrl.startsWith('https://');
+          return isHttp &&
+            !frameUrl.startsWith(location.origin.toLowerCase() + '/');
+        });
+      ''',
+    );
+    if (loadedExternalFrame == true) {
+      if (mounted && !_externalSite) setState(() => _externalSite = true);
+      return true;
+    }
+    try {
+      final destination = await _urlChanges.stream
+          .firstWhere((url) => url != null && !_isPortalUrl(url))
+          .timeout(const Duration(seconds: 10));
+      return destination != null;
+    } on TimeoutException {
+      return false;
+    }
+  }
+
   bool _isPortalUrl(Uri url) =>
       url.scheme == 'https' &&
       url.host == 'melos-s.nagoya-ku.ac.jp' &&
@@ -273,6 +479,7 @@ class _PortalWebViewPageState extends State<PortalWebViewPage> {
       handlerName: 'portalCredentialsSubmitted',
     );
     _controller?.removeJavaScriptHandler(handlerName: 'portalPageState');
+    _urlChanges.close();
     super.dispose();
   }
 }
