@@ -1,6 +1,10 @@
 // SDK 3.50.3 把 flutter/material.dart 标为弃用并建议改用第三方 material_ui；本项目按 2026-12-12 决定继续用 Flutter 原生 UI，不引入第三方 UI 套件，故忽略此条。
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'services/portal_auth.dart';
+import 'widgets/portal_web_view.dart';
 
 void main() {
   runApp(const MelosApp());
@@ -22,6 +26,13 @@ class AppCopy {
     required this.weekdays,
     required this.firstTerm,
     required this.secondTerm,
+    required this.openPortal,
+    required this.portalLoadFailed,
+    required this.clearCredentials,
+    required this.credentialsCleared,
+    required this.clearFailed,
+    required this.loginFailed,
+    required this.silentLoginFailed,
   });
 
   final List<String> navigation;
@@ -35,6 +46,13 @@ class AppCopy {
   final List<String> weekdays;
   final String firstTerm;
   final String secondTerm;
+  final String openPortal;
+  final String portalLoadFailed;
+  final String clearCredentials;
+  final String credentialsCleared;
+  final String clearFailed;
+  final String loginFailed;
+  final String silentLoginFailed;
 
   static const AppCopy japanese = AppCopy(
     navigation: ['ホーム', '時間割', 'お知らせ', 'すべて', 'マイページ'],
@@ -48,6 +66,13 @@ class AppCopy {
     weekdays: ['時限', '月', '火', '水', '木', '金', '土'],
     firstTerm: '前期',
     secondTerm: '後期',
+    openPortal: 'ポータルを開く',
+    portalLoadFailed: 'ポータルを読み込めませんでした。通信状態をご確認ください。',
+    clearCredentials: 'ログアウトして認証情報を消去',
+    credentialsCleared: '端末内の認証情報とポータルセッションを削除しました。',
+    clearFailed: '削除できませんでした。時間をおいて再度お試しください。',
+    loginFailed: 'ログインできませんでした。ポータルで入力内容を確認して、手動で再試行してください。',
+    silentLoginFailed: '自動ログインに失敗したため、再試行を停止しました。ポータルで手動ログインしてください。',
   );
 
   static const AppCopy chinese = AppCopy(
@@ -62,6 +87,13 @@ class AppCopy {
     weekdays: ['节次', '周一', '周二', '周三', '周四', '周五', '周六'],
     firstTerm: '前学期',
     secondTerm: '后学期',
+    openPortal: '校园门户',
+    portalLoadFailed: '无法加载校园门户，请检查网络连接。',
+    clearCredentials: '退出并清除凭据',
+    credentialsCleared: '已清除本机凭据和门户会话。',
+    clearFailed: '清除失败，请稍后重试。',
+    loginFailed: '登录失败，请在门户中确认输入后手动重试。',
+    silentLoginFailed: '静默登录失败，已停止自动重试。请在门户中手动登录。',
   );
 
   static const AppCopy english = AppCopy(
@@ -76,6 +108,14 @@ class AppCopy {
     weekdays: ['Period', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
     firstTerm: 'First semester',
     secondTerm: 'Second semester',
+    openPortal: 'Campus portal',
+    portalLoadFailed: 'Could not load the portal. Check your connection.',
+    clearCredentials: 'Sign out and clear credentials',
+    credentialsCleared: 'Credentials and portal session were cleared.',
+    clearFailed: 'Could not clear credentials. Please try again.',
+    loginFailed: 'Login failed. Check the portal and retry manually.',
+    silentLoginFailed:
+        'Silent login failed. Automatic retries stopped; sign in manually.',
   );
 
   static AppCopy of(AppLanguage language) {
@@ -91,7 +131,14 @@ class AppCopy {
 }
 
 class MelosApp extends StatefulWidget {
-  const MelosApp({super.key});
+  const MelosApp({
+    super.key,
+    this.credentialStore = const SecureCredentialStore(),
+    this.sessionCleaner = const WebViewPortalSessionCleaner(),
+  });
+
+  final CredentialStore credentialStore;
+  final PortalSessionCleaner sessionCleaner;
 
   @override
   State<MelosApp> createState() => _MelosAppState();
@@ -104,9 +151,7 @@ class _MelosAppState extends State<MelosApp> {
   @override
   Widget build(BuildContext context) {
     final copy = AppCopy.of(_language);
-    final scheme = ColorScheme.fromSeed(
-      seedColor: const Color(0xFF0052D9),
-    );
+    final scheme = ColorScheme.fromSeed(seedColor: const Color(0xFF0052D9));
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
@@ -137,10 +182,7 @@ class _MelosAppState extends State<MelosApp> {
         appBar: AppBar(
           leading: Padding(
             padding: const EdgeInsets.all(12),
-            child: Image.asset(
-              'assets/images/emblem.png',
-              fit: BoxFit.contain,
-            ),
+            child: Image.asset('assets/images/emblem.png', fit: BoxFit.contain),
           ),
           title: Text(copy.pageTitles[_selectedTab]),
         ),
@@ -157,6 +199,23 @@ class _MelosAppState extends State<MelosApp> {
             _MyPage(
               copy: copy,
               selectedLanguage: _language,
+              onOpenPortal: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => PortalWebViewPage(
+                      credentials: widget.credentialStore,
+                      title: copy.openPortal,
+                      loadFailedMessage: copy.portalLoadFailed,
+                      loginFailedMessage: copy.loginFailed,
+                      silentLoginFailedMessage: copy.silentLoginFailed,
+                    ),
+                  ),
+                );
+              },
+              onClearCredentials: () => clearPortalCredentials(
+                credentials: widget.credentialStore,
+                session: widget.sessionCleaner,
+              ),
               onLanguageChanged: (language) {
                 setState(() => _language = language);
               },
@@ -252,16 +311,10 @@ class _HomePage extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(
-                Icons.campaign_outlined,
-                color: scheme.onSurfaceVariant,
-              ),
+              Icon(Icons.campaign_outlined, color: scheme.onSurfaceVariant),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(
-                  copy.reminder,
-                  style: theme.textTheme.bodyMedium,
-                ),
+                child: Text(copy.reminder, style: theme.textTheme.bodyMedium),
               ),
             ],
           ),
@@ -271,10 +324,7 @@ class _HomePage extends StatelessWidget {
           child: ListTile(
             leading: Badge(
               label: const Text('3'),
-              child: Icon(
-                Icons.notifications_outlined,
-                color: scheme.primary,
-              ),
+              child: Icon(Icons.notifications_outlined, color: scheme.primary),
             ),
             title: Text(copy.unreadNotices),
             trailing: const Icon(Icons.chevron_right),
@@ -362,9 +412,7 @@ class _LessonCard extends StatelessWidget {
                 child: Chip(
                   label: Text(lesson.time),
                   backgroundColor: scheme.primaryContainer,
-                  labelStyle: TextStyle(
-                    color: scheme.onPrimaryContainer,
-                  ),
+                  labelStyle: TextStyle(color: scheme.onPrimaryContainer),
                   side: BorderSide.none,
                   visualDensity: VisualDensity.compact,
                 ),
@@ -433,14 +481,7 @@ class _TimetablePageState extends State<_TimetablePage> {
       null,
       null,
     ],
-    [
-      null,
-      null,
-      null,
-      null,
-      (course: '架空科目 B', room: '架空教室 202'),
-      null,
-    ],
+    [null, null, null, null, (course: '架空科目 B', room: '架空教室 202'), null],
   ];
 
   static const List<List<_Cell?>> _secondTermGrid = [
@@ -476,14 +517,7 @@ class _TimetablePageState extends State<_TimetablePage> {
       null,
       (course: '架空科目 I', room: '架空教室 404'),
     ],
-    [
-      null,
-      (course: '架空科目 B', room: '架空教室 202'),
-      null,
-      null,
-      null,
-      null,
-    ],
+    [null, (course: '架空科目 B', room: '架空教室 202'), null, null, null, null],
   ];
 
   @override
@@ -512,14 +546,8 @@ class _TimetablePageState extends State<_TimetablePage> {
         const SizedBox(height: 12),
         SegmentedButton<int>(
           segments: [
-            ButtonSegment<int>(
-              value: 0,
-              label: Text(copy.firstTerm),
-            ),
-            ButtonSegment<int>(
-              value: 1,
-              label: Text(copy.secondTerm),
-            ),
+            ButtonSegment<int>(value: 0, label: Text(copy.firstTerm)),
+            ButtonSegment<int>(value: 1, label: Text(copy.secondTerm)),
           ],
           selected: {_term},
           onSelectionChanged: (selection) {
@@ -530,8 +558,8 @@ class _TimetablePageState extends State<_TimetablePage> {
         LayoutBuilder(
           builder: (context, constraints) {
             final width = constraints.maxWidth < 560
-              ? 560.0
-              : constraints.maxWidth;
+                ? 560.0
+                : constraints.maxWidth;
             return SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: SizedBox(
@@ -567,10 +595,7 @@ class _TimetablePageState extends State<_TimetablePage> {
                         children: [
                           _periodCell(period),
                           for (int day = 0; day < 6; day++)
-                            _gridCell(
-                              grid[period][day],
-                              day == todayIndex,
-                            ),
+                            _gridCell(grid[period][day], day == todayIndex),
                         ],
                       ),
                   ],
@@ -616,9 +641,7 @@ class _TimetablePageState extends State<_TimetablePage> {
           Text(
             date.day.toString(),
             style: theme.textTheme.bodySmall?.copyWith(
-              color: isToday
-                  ? scheme.onPrimary
-                  : scheme.onSurfaceVariant,
+              color: isToday ? scheme.onPrimary : scheme.onSurfaceVariant,
             ),
           ),
         ],
@@ -661,9 +684,7 @@ class _TimetablePageState extends State<_TimetablePage> {
     if (cell == null) {
       return Container(
         height: 72,
-        color: isToday
-            ? const Color(0xFFE4EDFB)
-            : scheme.surfaceContainerLow,
+        color: isToday ? const Color(0xFFE4EDFB) : scheme.surfaceContainerLow,
       );
     }
     return Container(
@@ -738,11 +759,15 @@ class _MyPage extends StatelessWidget {
   const _MyPage({
     required this.copy,
     required this.selectedLanguage,
+    required this.onOpenPortal,
+    required this.onClearCredentials,
     required this.onLanguageChanged,
   });
 
   final AppCopy copy;
   final AppLanguage selectedLanguage;
+  final VoidCallback onOpenPortal;
+  final Future<void> Function() onClearCredentials;
   final ValueChanged<AppLanguage> onLanguageChanged;
 
   String _label(AppLanguage language) {
@@ -791,6 +816,45 @@ class _MyPage extends StatelessWidget {
                   onTap: () => onLanguageChanged(AppLanguage.values[i]),
                 ),
               ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        Card(
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            children: [
+              ListTile(
+                leading: const Icon(Icons.account_balance_outlined),
+                title: Text(copy.openPortal),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: onOpenPortal,
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.logout),
+                title: Text(copy.clearCredentials),
+                onTap: () async {
+                  final messenger = ScaffoldMessenger.of(context);
+                  try {
+                    await onClearCredentials();
+                    if (!context.mounted) return;
+                    messenger.showSnackBar(
+                      SnackBar(content: Text(copy.credentialsCleared)),
+                    );
+                  } on PlatformException {
+                    if (!context.mounted) return;
+                    messenger.showSnackBar(
+                      SnackBar(content: Text(copy.clearFailed)),
+                    );
+                  } on StateError {
+                    if (!context.mounted) return;
+                    messenger.showSnackBar(
+                      SnackBar(content: Text(copy.clearFailed)),
+                    );
+                  }
+                },
+              ),
             ],
           ),
         ),
