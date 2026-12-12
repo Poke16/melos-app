@@ -57,6 +57,13 @@ add_subdirectory("runner")
 # them to the application.
 include(flutter/generated_plugins.cmake)
 
+# shortcut: suppress MSVC STL1011 for WebView2 plugin 0.6.0; remove when it stops using experimental/coroutine.
+if(TARGET flutter_inappwebview_windows_plugin)
+  target_compile_definitions(
+    flutter_inappwebview_windows_plugin
+    PRIVATE _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
+  )
+endif()
 
 # === Installation ===
 # Support files are copied into place next to the executable, so that it can
