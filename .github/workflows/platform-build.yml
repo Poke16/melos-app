@@ -29,6 +29,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Install unzip for Flutter setup
+        run: choco install unzip --no-progress -y
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: "3.50.3"
