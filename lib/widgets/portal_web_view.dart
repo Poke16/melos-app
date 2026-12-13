@@ -473,12 +473,8 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
         form.querySelector('input[name="userName"]').value = username;
         form.querySelector('input[name="password"]').value = password;
         window.__melosSilentLogin = true;
-        try {
-          submitter.click();
-        } finally {
-          window.__melosSilentLogin = false;
-        }
-        return true;
+        setTimeout(() => submitter.click(), 30);
+        return {ok: true};
       ''',
         arguments: {
           'username': credentials.username,
@@ -487,7 +483,9 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
       );
       final resultValue = result?.value;
       final scriptFailure = resultValue is Map ? resultValue['error'] : null;
-      if (result?.error != null || resultValue != true) {
+      if (result?.error != null ||
+          resultValue is! Map ||
+          resultValue['ok'] != true) {
         await _handleSubmissionFailure(
           silent,
           result?.error != null
