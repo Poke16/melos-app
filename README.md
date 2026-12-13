@@ -57,6 +57,9 @@ MELOS は時間割、休講・補講、お知らせ、履修、レポート、�
 - `pubspec.yaml` の `version: major.minor.patch+build` がアプリの唯一のバージョン情報源です。機能更新は minor、互換性を壊す変更は major、修正は patch を更新し、配布ビルドごとに `build` 番号を増やします。
 - CI はこの値をそのまま使い、`--build-name` / `--build-number` で別の番号を指定しません。Release 公開と Pages 更新は CI から行わず、監査後に手動で行います。
 
+### ビルド修正履歴
+- 2026-12-13：iOS の CocoaPods trunk CDN source と最低対応 iOS 15.0 を明示し、iOS ビルド前に CocoaPods repo を更新します。Platform builds workflow では Windows、Android APK、iOS 未署名アプリを Actions artifacts として 7 日間保存します。
+
 ## 校徽と著作権
 - アプリアイコンは名古屋経済大学公式サイトの大学マーク（[デザインマニュアルと配布元](https://www.nagoya-ku.ac.jp/info/design-logo/)）を使用しています。
 - マークの著作権は学校法人市邨学園および名古屋経済大学に帰属します。本アプリは非公式の学生プロジェクトです。
