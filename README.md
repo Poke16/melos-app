@@ -58,7 +58,8 @@ MELOS は時間割、休講・補講、お知らせ、履修、レポート、�
 - CI はこの値をそのまま使い、`--build-name` / `--build-number` で別の番号を指定しません。Release 公開と Pages 更新は CI から行わず、監査後に手動で行います。
 
 ### ビルド修正履歴
-- 2026-12-13：iOS の CocoaPods trunk CDN source と最低対応 iOS 15.0 を明示し、iOS ビルド前に CocoaPods repo を更新します。Platform builds workflow では Windows、Android APK、iOS 未署名アプリを Actions artifacts として 7 日間保存します。
+- 2026-12-13：iOS の CocoaPods trunk CDN source と最低対応 iOS 15.0 を明示しました。Platform builds workflow では Windows、Android APK、iOS 未署名アプリを Actions artifacts として 7 日間保存します。
+- 2026-12-13：iOS CI で trunk specs が古く `OrderedSet (~> 6.0.3)` を解決できなかったため、ビルド前の処理を `pod install --repo-update` に変更し、修正後の Platform builds で Windows、Android APK、iOS 未署名アプリを再生成します。
 
 ## 校徽と著作権
 - アプリアイコンは名古屋経済大学公式サイトの大学マーク（[デザインマニュアルと配布元](https://www.nagoya-ku.ac.jp/info/design-logo/)）を使用しています。
