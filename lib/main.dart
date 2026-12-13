@@ -89,6 +89,7 @@ class AppCopy {
   final String loginTitle;
   final String studentId;
   final String password;
+  final String rememberPassword;
   final String login;
   final String authenticationChecking;
   final String authenticationLoadFailed;
@@ -369,29 +370,6 @@ class _MelosAppState extends State<MelosApp> {
       });
     }
   }
-        });
-      }
-    } on PlatformException {
-      if (!mounted) return;
-      setState(() {
-        _credentialsLoaded = true;
-        _credentialsError = AppCopy.of(_language).authenticationLoadFailed;
-      });
-    } on MissingPluginException {
-      if (!mounted) return;
-      setState(() {
-        _credentialsLoaded = true;
-        _credentialsError = AppCopy.of(_language).authenticationLoadFailed;
-      });
-    } on FormatException {
-      if (!mounted) return;
-      setState(() {
-        _credentialsLoaded = true;
-        _credentialsError = AppCopy.of(_language).authenticationLoadFailed;
-      });
-    }
-  }
-
   void _readSchedule(String html, AcademicTerm term) {
     final copy = AppCopy.of(_language);
     try {
