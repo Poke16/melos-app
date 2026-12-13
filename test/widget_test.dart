@@ -2,12 +2,37 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:melos_app/main.dart';
+import 'package:melos_app/services/portal_auth.dart';
 
 void main() {
+  testWidgets('shows the login first screen without saved credentials', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MelosApp(
+        credentialStore: MemoryCredentialStore(),
+        enableStartupSilentLogin: false,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('MELOS にログイン'), findsOneWidget);
+    expect(find.byType(TextFormField), findsNWidgets(2));
+    expect(find.text('架空サンプル科目 A'), findsNothing);
+    expect(find.text('【サンプル】午後の授業は教室変更です。'), findsNothing);
+    expect(find.byType(NavigationBar), findsNothing);
+  });
+
   testWidgets('starts in Japanese and switches page copy to Chinese', (
     tester,
   ) async {
-    await tester.pumpWidget(const MelosApp());
+    await tester.pumpWidget(
+      MelosApp(
+        credentialStore: MemoryCredentialStore.withSavedCredentials(),
+        enableStartupSilentLogin: false,
+      ),
+    );
+    await tester.pumpAndSettle();
 
     expect(find.text('ホーム'), findsWidgets);
 
@@ -22,7 +47,13 @@ void main() {
   testWidgets('all functions disable restricted entries and mark external', (
     tester,
   ) async {
-    await tester.pumpWidget(const MelosApp());
+    await tester.pumpWidget(
+      MelosApp(
+        credentialStore: MemoryCredentialStore.withSavedCredentials(),
+        enableStartupSilentLogin: false,
+      ),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.text('すべて').last);
     await tester.pumpAndSettle();
 
@@ -48,4 +79,98 @@ void main() {
     );
     expect(find.text('外部サイト'), findsOneWidget);
   });
+
+  testWidgets(
+    'authenticated notices page has a real read action and no samples',
+    (tester) async {
+      await tester.pumpWidget(
+        MelosApp(
+          credentialStore: MemoryCredentialStore.withSavedCredentials(),
+          enableStartupSilentLogin: false,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('お知らせ').last);
+      await tester.pumpAndSettle();
+
+      expect(find.text('ポータルのお知らせを読み込む'), findsOneWidget);
+      expect(find.text('お知らせはまだ読み込まれていません。'), findsOneWidget);
+      expect(find.textContaining('サンプル'), findsNothing);
+    },
+  );
+
+  testWidgets('home has no sample timetable or notice data', (tester) async {
+    await tester.pumpWidget(
+      MelosApp(
+        credentialStore: MemoryCredentialStore.withSavedCredentials(),
+        enableStartupSilentLogin: false,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('架空サンプル科目 A'), findsNothing);
+    expect(find.text('【サンプル】午後の授業は教室変更です。'), findsNothing);
+    expect(find.text('お知らせはまだ読み込まれていません。'), findsOneWidget);
+  });
+
+  testWidgets(
+    'my page shows account state and logout clears local credentials',
+    (tester) async {
+      final credentials = MemoryCredentialStore.withSavedCredentials();
+      final session = MemoryPortalSessionCleaner();
+      await tester.pumpWidget(
+        MelosApp(
+          credentialStore: credentials,
+          sessionCleaner: session,
+          enableStartupSilentLogin: false,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('マイページ').last);
+      await tester.pumpAndSettle();
+
+      expect(find.text('ログイン済み'), findsOneWidget);
+      await tester.tap(find.text('ログアウトして認証情報を消去'));
+      await tester.pumpAndSettle();
+
+      expect(await credentials.read(), isNull);
+      expect(session.wasCleared, isTrue);
+      expect(find.text('MELOS にログイン'), findsOneWidget);
+    },
+  );
+}
+
+class MemoryCredentialStore implements CredentialStore {
+  MemoryCredentialStore({this.saved});
+
+  factory MemoryCredentialStore.withSavedCredentials() => MemoryCredentialStore(
+    saved: const PortalCredentials(
+      username: 'fictional-student',
+      password: 'fictional-password',
+    ),
+  );
+
+  PortalCredentials? saved;
+
+  @override
+  Future<PortalCredentials?> read() async => saved;
+
+  @override
+  Future<void> write(PortalCredentials credentials) async {
+    saved = credentials;
+  }
+
+  @override
+  Future<void> delete() async {
+    saved = null;
+  }
+}
+
+class MemoryPortalSessionCleaner implements PortalSessionCleaner {
+  bool wasCleared = false;
+
+  @override
+  Future<void> clear() async {
+    wasCleared = true;
+  }
 }

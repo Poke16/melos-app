@@ -20,6 +20,13 @@ class PortalWebViewPage extends StatefulWidget {
     required this.silentLoginFailedMessage,
     required this.readScheduleLabel,
     this.onScheduleHtml,
+    this.onFunctionHtml,
+    this.onNoticesHtml,
+    this.initialCredentials,
+    this.closeOnAuthentication = false,
+    this.backgroundSession = false,
+    this.initialChildTitle,
+    this.onAuthenticated,
     this.initialFunction,
     super.key,
   });
@@ -33,6 +40,13 @@ class PortalWebViewPage extends StatefulWidget {
   final String silentLoginFailedMessage;
   final String readScheduleLabel;
   final ValueChanged<String>? onScheduleHtml;
+  final Future<void> Function(String html)? onFunctionHtml;
+  final Future<void> Function(String html)? onNoticesHtml;
+  final PortalCredentials? initialCredentials;
+  final bool closeOnAuthentication;
+  final bool backgroundSession;
+  final String? initialChildTitle;
+  final Future<void> Function()? onAuthenticated;
   final PortalFunction? initialFunction;
 
   @override
@@ -53,12 +67,15 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
   InAppWebViewController? _controller;
   PortalCredentials? _pendingCredentials;
   bool _awaitingManualLogin = false;
+  bool _manualCredentialSubmissionStarted = false;
   bool _silentLoginInProgress = false;
+  bool _authenticated = false;
   bool _navigationStarted = false;
   bool _externalSite = false;
   String? _lastPageState;
   Uri? _currentUrl;
   Completer<void>? _sectionLoadCompleter;
+  Timer? _backgroundSessionTimeout;
   final _urlChanges = StreamController<Uri?>.broadcast();
 
   static const _pageObserver = r'''
@@ -113,23 +130,42 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
   ''';
 
   bool get _isScheduleFunction => widget.initialFunction?.name == '履修登録状況照会';
+  bool get _isNoticesFunction => widget.initialFunction?.name == '新着掲示';
+
+  @override
+  void initState() {
+    super.initState();
+    _pendingCredentials = widget.initialCredentials;
+    _awaitingManualLogin = widget.initialCredentials != null;
+    if (widget.backgroundSession) {
+      _backgroundSessionTimeout = Timer(const Duration(seconds: 30), () {
+        if (!_authenticated && mounted) {
+          _showMessage(widget.loadFailedMessage);
+          Navigator.of(context).maybePop();
+        }
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: Text(widget.title),
-      actions: [
-        if (_isScheduleFunction && widget.onScheduleHtml != null)
-          IconButton(
-            tooltip: widget.readScheduleLabel,
-            onPressed: _captureSchedule,
-            icon: const Icon(Icons.download_outlined),
+    backgroundColor: widget.backgroundSession ? Colors.transparent : null,
+    appBar: widget.backgroundSession
+        ? null
+        : AppBar(
+            title: Text(widget.title),
+            actions: [
+              if (_isScheduleFunction && widget.onScheduleHtml != null)
+                IconButton(
+                  tooltip: widget.readScheduleLabel,
+                  onPressed: _captureSchedule,
+                  icon: const Icon(Icons.download_outlined),
+                ),
+            ],
           ),
-      ],
-    ),
     body: Column(
       children: [
-        if (_externalSite)
+        if (_externalSite && !widget.backgroundSession)
           Card(
             margin: const EdgeInsets.all(8),
             child: ListTile(
@@ -138,77 +174,83 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
             ),
           ),
         Expanded(
-          child: InAppWebView(
-            initialUrlRequest: URLRequest(url: WebUri(portalBaseUrl)),
-            initialSettings: InAppWebViewSettings(
-              javaScriptEnabled: true,
-              useShouldOverrideUrlLoading: true,
-              supportMultipleWindows: true,
+          child: IgnorePointer(
+            ignoring: widget.backgroundSession,
+            child: Opacity(
+              opacity: widget.backgroundSession ? 0 : 1,
+              child: InAppWebView(
+                initialUrlRequest: URLRequest(url: WebUri(portalBaseUrl)),
+                initialSettings: InAppWebViewSettings(
+                  javaScriptEnabled: true,
+                  useShouldOverrideUrlLoading: true,
+                  supportMultipleWindows: true,
+                ),
+                onWebViewCreated: (controller) {
+                  _controller = controller;
+                  controller.addJavaScriptHandler(
+                    handlerName: 'portalCredentialsSubmitted',
+                    callback: _captureCredentials,
+                  );
+                  controller.addJavaScriptHandler(
+                    handlerName: 'portalPageState',
+                    callback: _onPageState,
+                  );
+                },
+                shouldOverrideUrlLoading: (controller, action) async {
+                  final uri = action.request.url;
+                  if (uri == null || _isPortalUrl(uri)) {
+                    return NavigationActionPolicy.ALLOW;
+                  }
+                  if (uri.scheme == 'https' || uri.scheme == 'http') {
+                    return NavigationActionPolicy.ALLOW;
+                  }
+                  return NavigationActionPolicy.CANCEL;
+                },
+                onCreateWindow: (controller, action) async {
+                  final url = action.request.url;
+                  if (url == null ||
+                      (url.scheme != 'https' && url.scheme != 'http')) {
+                    return false;
+                  }
+                  await controller.loadUrl(urlRequest: action.request);
+                  return true;
+                },
+                onLoadStart: (controller, url) {
+                  _currentUrl = url;
+                  _urlChanges.add(url);
+                  if (url != null) {
+                    final external = !_isPortalUrl(url);
+                    if (external != _externalSite && mounted) {
+                      setState(() => _externalSite = external);
+                    }
+                  }
+                },
+                onLoadStop: (controller, url) async {
+                  if (url != null && _isPortalUrl(url)) {
+                    _sectionLoadCompleter?.complete();
+                    _sectionLoadCompleter = null;
+                    _lastPageState = null;
+                    await controller.evaluateJavascript(
+                      source: _pageObserver.replaceFirst(
+                        '__BRIDGE_TOKEN__',
+                        _bridgeToken,
+                      ),
+                    );
+                    await controller.evaluateJavascript(
+                      source: _credentialListener.replaceFirst(
+                        '__BRIDGE_TOKEN__',
+                        _bridgeToken,
+                      ),
+                    );
+                  }
+                },
+                onReceivedError: (controller, request, error) {
+                  if (request.isForMainFrame == true) {
+                    _showMessage(widget.loadFailedMessage);
+                  }
+                },
+              ),
             ),
-            onWebViewCreated: (controller) {
-              _controller = controller;
-              controller.addJavaScriptHandler(
-                handlerName: 'portalCredentialsSubmitted',
-                callback: _captureCredentials,
-              );
-              controller.addJavaScriptHandler(
-                handlerName: 'portalPageState',
-                callback: _onPageState,
-              );
-            },
-            shouldOverrideUrlLoading: (controller, action) async {
-              final uri = action.request.url;
-              if (uri == null || _isPortalUrl(uri)) {
-                return NavigationActionPolicy.ALLOW;
-              }
-              if (uri.scheme == 'https' || uri.scheme == 'http') {
-                return NavigationActionPolicy.ALLOW;
-              }
-              return NavigationActionPolicy.CANCEL;
-            },
-            onCreateWindow: (controller, action) async {
-              final url = action.request.url;
-              if (url == null ||
-                  (url.scheme != 'https' && url.scheme != 'http')) {
-                return false;
-              }
-              await controller.loadUrl(urlRequest: action.request);
-              return true;
-            },
-            onLoadStart: (controller, url) {
-              _currentUrl = url;
-              _urlChanges.add(url);
-              if (url != null) {
-                final external = !_isPortalUrl(url);
-                if (external != _externalSite && mounted) {
-                  setState(() => _externalSite = external);
-                }
-              }
-            },
-            onLoadStop: (controller, url) async {
-              if (url != null && _isPortalUrl(url)) {
-                _sectionLoadCompleter?.complete();
-                _sectionLoadCompleter = null;
-                _lastPageState = null;
-                await controller.evaluateJavascript(
-                  source: _pageObserver.replaceFirst(
-                    '__BRIDGE_TOKEN__',
-                    _bridgeToken,
-                  ),
-                );
-                await controller.evaluateJavascript(
-                  source: _credentialListener.replaceFirst(
-                    '__BRIDGE_TOKEN__',
-                    _bridgeToken,
-                  ),
-                );
-              }
-            },
-            onReceivedError: (controller, request, error) {
-              if (request.isForMainFrame == true) {
-                _showMessage(widget.loadFailedMessage);
-              }
-            },
           ),
         ),
       ],
@@ -259,12 +301,19 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     _lastPageState = state.name;
     switch (state) {
       case PortalPageState.authenticated:
+        _authenticated = true;
+        _backgroundSessionTimeout?.cancel();
         _loginGuard.authenticated();
         _silentLoginInProgress = false;
         final pending = _pendingCredentials;
         _pendingCredentials = null;
         _awaitingManualLogin = false;
         if (pending != null) await widget.credentials.write(pending);
+        await widget.onAuthenticated?.call();
+        if (widget.closeOnAuthentication && mounted) {
+          Navigator.of(context).pop();
+          return null;
+        }
         if (widget.initialFunction != null && !_navigationStarted) {
           _navigationStarted = true;
           await _openInitialFunction();
@@ -272,6 +321,12 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
       case PortalPageState.authenticating:
         return null;
       case PortalPageState.login:
+        if (_pendingCredentials != null &&
+            !_manualCredentialSubmissionStarted) {
+          _manualCredentialSubmissionStarted = true;
+          await _submitCredentials(_pendingCredentials!);
+          return null;
+        }
         if (_awaitingManualLogin) {
           _awaitingManualLogin = false;
           _pendingCredentials = null;
@@ -284,6 +339,9 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
             source: 'window.__melosSilentLogin = false;',
           );
           _showMessage(widget.silentLoginFailedMessage);
+          if (widget.backgroundSession && mounted) {
+            Navigator.of(context).maybePop();
+          }
           return null;
         }
         await _trySilentLogin();
@@ -296,9 +354,17 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
   Future<void> _trySilentLogin() async {
     final credentials = await _loginGuard.beginAttempt();
     if (credentials == null) return;
+    _silentLoginInProgress = true;
+    await _submitCredentials(credentials, silent: true);
+  }
+
+  Future<void> _submitCredentials(
+    PortalCredentials credentials, {
+    bool silent = false,
+  }) async {
     final controller = _controller;
     if (controller == null) return;
-    _silentLoginInProgress = true;
+    _silentLoginInProgress = silent;
     final result = await controller.callAsyncJavaScript(
       functionBody: '''
         const form = Array.from(document.forms).find((candidate) =>
@@ -331,9 +397,27 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     try {
       final outcome = await PortalDeepLinker().open(function, this);
       if (outcome == PortalNavigationOutcome.arrived &&
+          widget.initialChildTitle != null) {
+        final title = widget.initialChildTitle!;
+        final clicked = await clickChild(title);
+        final arrived = clicked && await waitForTitle(title);
+        if (!arrived && mounted) {
+          _showMessage(
+            widget.navigationFallbackMessage.replaceFirst('{function}', title),
+          );
+        }
+      } else if (outcome == PortalNavigationOutcome.arrived &&
           _isScheduleFunction &&
           widget.onScheduleHtml != null) {
         await _captureSchedule();
+      } else if (outcome == PortalNavigationOutcome.arrived &&
+          _isNoticesFunction &&
+          widget.onNoticesHtml != null) {
+        await _captureNotices();
+      } else if (outcome == PortalNavigationOutcome.arrived &&
+          function.isReadOnly &&
+          widget.onFunctionHtml != null) {
+        await _captureFunctionContent();
       }
       if (outcome == PortalNavigationOutcome.sectionFallback && mounted) {
         _showMessage(
@@ -356,11 +440,32 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
   }
 
   Future<void> _captureSchedule() async {
+    final html = await _capturePageHtml();
+    if (html == null) return;
+    widget.onScheduleHtml?.call(html);
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  Future<void> _captureNotices() async {
+    final html = await _capturePageHtml();
+    if (html == null) return;
+    await widget.onNoticesHtml?.call(html);
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  Future<void> _captureFunctionContent() async {
+    final html = await _capturePageHtml();
+    if (html == null) return;
+    await widget.onFunctionHtml?.call(html);
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  Future<String?> _capturePageHtml() async {
     final controller = _controller;
     final url = await controller?.getUrl();
     if (controller == null || url == null || !_isPortalUrl(url)) {
       _showMessage(widget.loadFailedMessage);
-      return;
+      return null;
     }
 
     final result = await controller.callAsyncJavaScript(
@@ -379,10 +484,9 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     final html = result?.value;
     if (html is! String || html.isEmpty) {
       _showMessage(widget.loadFailedMessage);
-      return;
+      return null;
     }
-    widget.onScheduleHtml?.call(html);
-    if (mounted) Navigator.of(context).pop();
+    return html;
   }
 
   @override
@@ -526,6 +630,7 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
 
   @override
   void dispose() {
+    _backgroundSessionTimeout?.cancel();
     _controller?.removeJavaScriptHandler(
       handlerName: 'portalCredentialsSubmitted',
     );

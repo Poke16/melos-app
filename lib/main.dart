@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import 'models/course_schedule_parser.dart';
 import 'models/portal_nav.dart';
+import 'models/portal_content_parser.dart';
 import 'models/week_grid.dart';
 import 'services/portal_auth.dart';
 import 'widgets/portal_web_view.dart';
@@ -15,18 +16,16 @@ void main() {
 
 enum AppLanguage { japanese, chinese, english }
 
-/// 画面文案の3言語テーブル。サンプルデータはすべて架空。
+/// 画面文案の3言語テーブル。
 class AppCopy {
   const AppCopy({
     required this.navigation,
     required this.pageTitles,
     required this.todayClasses,
-    required this.sampleData,
-    required this.reminder,
     required this.unreadNotices,
-    required this.inDevelopment,
     required this.language,
     required this.weekdays,
+    required this.periodTimes,
     required this.firstTerm,
     required this.secondTerm,
     required this.openPortal,
@@ -43,17 +42,33 @@ class AppCopy {
     required this.scheduleParseFailed,
     required this.scheduleEmpty,
     required this.portalData,
+    required this.loginTitle,
+    required this.studentId,
+    required this.password,
+    required this.login,
+    required this.authenticationChecking,
+    required this.authenticationLoadFailed,
+    required this.loginRequired,
+    required this.authenticated,
+    required this.unauthenticated,
+    required this.readNotices,
+    required this.noticesEmpty,
+    required this.noticesParseFailed,
+    required this.portalContentParseFailed,
+    required this.portalContentEmpty,
+    required this.back,
+    required this.viewTimetable,
+    required this.noNotices,
+    required this.requiredField,
   });
 
   final List<String> navigation;
   final List<String> pageTitles;
   final String todayClasses;
-  final String sampleData;
-  final String reminder;
   final String unreadNotices;
-  final String inDevelopment;
   final String language;
   final List<String> weekdays;
+  final List<String> periodTimes;
   final String firstTerm;
   final String secondTerm;
   final String openPortal;
@@ -70,17 +85,39 @@ class AppCopy {
   final String scheduleParseFailed;
   final String scheduleEmpty;
   final String portalData;
+  final String loginTitle;
+  final String studentId;
+  final String password;
+  final String login;
+  final String authenticationChecking;
+  final String authenticationLoadFailed;
+  final String loginRequired;
+  final String authenticated;
+  final String unauthenticated;
+  final String readNotices;
+  final String noticesEmpty;
+  final String noticesParseFailed;
+  final String portalContentParseFailed;
+  final String portalContentEmpty;
+  final String back;
+  final String viewTimetable;
+  final String noNotices;
+  final String requiredField;
 
   static const AppCopy japanese = AppCopy(
     navigation: ['ホーム', '時間割', 'お知らせ', 'すべて', 'マイページ'],
     pageTitles: ['ホーム', '時間割', 'お知らせ', 'すべて', 'マイページ'],
     todayClasses: '今日の授業',
-    sampleData: '開発中・架空のサンプルデータ',
-    reminder: '【サンプル】午後の授業は教室変更です。',
-    unreadNotices: '未読のお知らせ',
-    inDevelopment: 'このページは開発中です。',
+    unreadNotices: 'お知らせ',
     language: '言語',
     weekdays: ['時限', '月', '火', '水', '木', '金', '土'],
+    periodTimes: [
+      '09:30–11:00',
+      '11:10–12:40',
+      '13:20–14:50',
+      '15:00–16:30',
+      '16:40–18:10',
+    ],
     firstTerm: '前期',
     secondTerm: '後期',
     openPortal: 'ポータルを開く',
@@ -97,18 +134,40 @@ class AppCopy {
     scheduleParseFailed: '時間割を読み取れませんでした。表示内容を確認して再試行してください。',
     scheduleEmpty: 'この学期の授業はありません。',
     portalData: 'ポータルから読み取ったデータ（端末内のみ）',
+    loginTitle: 'MELOS にログイン',
+    studentId: '学籍番号',
+    password: 'パスワード',
+    login: 'ログイン',
+    authenticationChecking: '認証情報を確認しています…',
+    authenticationLoadFailed: '認証情報を確認できませんでした。再試行してください。',
+    loginRequired: 'ログインするとポータルの情報を表示できます。',
+    authenticated: 'ログイン済み',
+    unauthenticated: '未ログイン',
+    readNotices: 'ポータルのお知らせを読み込む',
+    noticesEmpty: 'お知らせはまだ読み込まれていません。',
+    noticesParseFailed: 'お知らせを読み取れませんでした。旧データは消去しました。',
+    portalContentParseFailed: 'ページを読み取れませんでした。旧データは消去しました。',
+    portalContentEmpty: '表示できるポータル情報はありません。',
+    back: '戻る',
+    viewTimetable: '時間割を見る',
+    noNotices: 'お知らせはありません。',
+    requiredField: '入力してください。',
   );
 
   static const AppCopy chinese = AppCopy(
     navigation: ['首页', '课表', '通知', '全部', '我的'],
     pageTitles: ['首页', '课表', '通知', '全部', '我的'],
     todayClasses: '今日课程',
-    sampleData: '开发中 · 虚构示例数据',
-    reminder: '【示例】下午课程更换教室。',
-    unreadNotices: '未读通知',
-    inDevelopment: '此页面正在开发中。',
+    unreadNotices: '通知',
     language: '语言',
     weekdays: ['节次', '周一', '周二', '周三', '周四', '周五', '周六'],
+    periodTimes: [
+      '09:30–11:00',
+      '11:10–12:40',
+      '13:20–14:50',
+      '15:00–16:30',
+      '16:40–18:10',
+    ],
     firstTerm: '前学期',
     secondTerm: '后学期',
     openPortal: '校园门户',
@@ -125,18 +184,40 @@ class AppCopy {
     scheduleParseFailed: '无法读取课表，请确认页面内容后重试。',
     scheduleEmpty: '本学期没有课程。',
     portalData: '从门户读取的数据（仅保留在本机内存）',
+    loginTitle: '登录 MELOS',
+    studentId: '学号',
+    password: '密码',
+    login: '登录',
+    authenticationChecking: '正在检查登录信息…',
+    authenticationLoadFailed: '无法读取登录信息，请重试。',
+    loginRequired: '登录后即可查看门户信息。',
+    authenticated: '已登录',
+    unauthenticated: '未登录',
+    readNotices: '读取门户通知',
+    noticesEmpty: '尚未读取通知。',
+    noticesParseFailed: '无法读取通知，已清除旧数据。',
+    portalContentParseFailed: '无法读取门户页面，已清除旧数据。',
+    portalContentEmpty: '没有可显示的门户信息。',
+    back: '返回',
+    viewTimetable: '查看课表',
+    noNotices: '没有通知。',
+    requiredField: '请填写此项。',
   );
 
   static const AppCopy english = AppCopy(
     navigation: ['Home', 'Timetable', 'Notices', 'All', 'My Page'],
     pageTitles: ['Home', 'Timetable', 'Notices', 'All', 'My Page'],
     todayClasses: "Today's classes",
-    sampleData: 'In development · fictional sample data',
-    reminder: "[Sample] This afternoon's class has a room change.",
-    unreadNotices: 'Unread notices',
-    inDevelopment: 'This page is under development.',
+    unreadNotices: 'Notices',
     language: 'Language',
     weekdays: ['Period', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+    periodTimes: [
+      '09:30–11:00',
+      '11:10–12:40',
+      '13:20–14:50',
+      '15:00–16:30',
+      '16:40–18:10',
+    ],
     firstTerm: 'First semester',
     secondTerm: 'Second semester',
     openPortal: 'Campus portal',
@@ -155,6 +236,25 @@ class AppCopy {
         'Could not read the timetable. Check the page and retry.',
     scheduleEmpty: 'There are no classes for this semester.',
     portalData: 'Read from the portal (kept in device memory only)',
+    loginTitle: 'Sign in to MELOS',
+    studentId: 'Student ID',
+    password: 'Password',
+    login: 'Sign in',
+    authenticationChecking: 'Checking saved credentials…',
+    authenticationLoadFailed: 'Could not read credentials. Try again.',
+    loginRequired: 'Sign in to view portal information.',
+    authenticated: 'Signed in',
+    unauthenticated: 'Not signed in',
+    readNotices: 'Read portal notices',
+    noticesEmpty: 'Notices have not been loaded yet.',
+    noticesParseFailed: 'Could not read notices. Previous data was cleared.',
+    portalContentParseFailed:
+        'Could not read the portal page. Previous data was cleared.',
+    portalContentEmpty: 'No portal information to display.',
+    back: 'Back',
+    viewTimetable: 'View timetable',
+    noNotices: 'There are no notices.',
+    requiredField: 'This field is required.',
   );
 
   static AppCopy of(AppLanguage language) {
@@ -174,20 +274,81 @@ class MelosApp extends StatefulWidget {
     super.key,
     this.credentialStore = const SecureCredentialStore(),
     this.sessionCleaner = const WebViewPortalSessionCleaner(),
+    @visibleForTesting this.initialCourses,
+    @visibleForTesting this.enableStartupSilentLogin = true,
   });
 
   final CredentialStore credentialStore;
   final PortalSessionCleaner sessionCleaner;
+  final List<CourseEntry>? initialCourses;
+  final bool enableStartupSilentLogin;
 
   @override
   State<MelosApp> createState() => _MelosAppState();
 }
 
 class _MelosAppState extends State<MelosApp> {
+  final _navigatorKey = GlobalKey<NavigatorState>();
   AppLanguage _language = AppLanguage.japanese;
   int _selectedTab = 0;
+  bool _credentialsLoaded = false;
+  bool _hasCredentials = false;
+  String? _credentialsError;
   List<CourseEntry>? _portalCourses;
   String? _scheduleError;
+  List<PortalNotice>? _notices;
+  String? _noticesError;
+  PortalFunction? _selectedFunction;
+  PortalContent? _functionContent;
+  String? _functionError;
+
+  @override
+  void initState() {
+    super.initState();
+    _portalCourses = widget.initialCourses;
+    _loadCredentials();
+  }
+
+  Future<void> _loadCredentials() async {
+    try {
+      final saved = await widget.credentialStore.read();
+      if (!mounted) return;
+      setState(() {
+        _hasCredentials = saved != null;
+        _credentialsLoaded = true;
+        _credentialsError = null;
+      });
+      if (saved != null && widget.enableStartupSilentLogin) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _hasCredentials) {
+            _openPortal(
+              AppCopy.of(_language),
+              closeOnAuthentication: true,
+              backgroundSession: true,
+            );
+          }
+        });
+      }
+    } on PlatformException {
+      if (!mounted) return;
+      setState(() {
+        _credentialsLoaded = true;
+        _credentialsError = AppCopy.of(_language).authenticationLoadFailed;
+      });
+    } on MissingPluginException {
+      if (!mounted) return;
+      setState(() {
+        _credentialsLoaded = true;
+        _credentialsError = AppCopy.of(_language).authenticationLoadFailed;
+      });
+    } on FormatException {
+      if (!mounted) return;
+      setState(() {
+        _credentialsLoaded = true;
+        _credentialsError = AppCopy.of(_language).authenticationLoadFailed;
+      });
+    }
+  }
 
   void _readSchedule(String html) {
     final copy = AppCopy.of(_language);
@@ -205,7 +366,46 @@ class _MelosAppState extends State<MelosApp> {
     }
   }
 
-  void _startScheduleRead(BuildContext context, AppCopy copy) {
+  Future<void> _readFunctionContent(
+    PortalFunction function,
+    String html,
+  ) async {
+    try {
+      final content = const PortalContentParser().parse(html);
+      if (!mounted) return;
+      setState(() {
+        _selectedFunction = function;
+        _functionContent = content;
+        _functionError = null;
+      });
+    } on PortalContentParseException {
+      if (!mounted) return;
+      setState(() {
+        _selectedFunction = function;
+        _functionContent = null;
+        _functionError = AppCopy.of(_language).portalContentParseFailed;
+      });
+    }
+  }
+
+  Future<void> _readNotices(String html) async {
+    try {
+      final notices = const PortalNoticeParser().parse(html);
+      if (!mounted) return;
+      setState(() {
+        _notices = notices;
+        _noticesError = null;
+      });
+    } on PortalContentParseException {
+      if (!mounted) return;
+      setState(() {
+        _notices = const [];
+        _noticesError = AppCopy.of(_language).noticesParseFailed;
+      });
+    }
+  }
+
+  void _startScheduleRead(AppCopy copy) {
     setState(() {
       _portalCourses = null;
       _scheduleError = null;
@@ -213,29 +413,114 @@ class _MelosAppState extends State<MelosApp> {
     final function = portalFunctions.firstWhere(
       (item) => item.name == '履修登録状況照会',
     );
-    _openPortal(context, copy, function: function);
+    _openPortal(copy, function: function);
+  }
+
+  void _startNoticesRead(AppCopy copy) {
+    setState(() {
+      _notices = null;
+      _noticesError = null;
+    });
+    final function = portalFunctions.firstWhere((item) => item.name == '新着掲示');
+    _openPortal(copy, function: function);
+  }
+
+  void _openFunction(AppCopy copy, PortalFunction fn) {
+    if (fn.isReadOnly) {
+      setState(() {
+        _selectedFunction = fn;
+        _functionContent = null;
+        _functionError = null;
+      });
+    }
+    _openPortal(copy, function: fn);
+  }
+
+  void _openNotice(AppCopy copy, PortalNotice notice) {
+    final function = portalFunctions.firstWhere((item) => item.name == '新着掲示');
+    _openPortal(copy, function: function, initialChildTitle: notice.title);
   }
 
   void _openPortal(
-    BuildContext context,
     AppCopy copy, {
     PortalFunction? function,
+    PortalCredentials? initialCredentials,
+    bool closeOnAuthentication = false,
+    bool backgroundSession = false,
+    String? initialChildTitle,
   }) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => PortalWebViewPage(
-          credentials: widget.credentialStore,
-          title: function?.name ?? copy.openPortal,
-          externalSiteLabel: copy.externalSite,
-          navigationFallbackMessage: copy.navigationFallback,
-          loadFailedMessage: copy.portalLoadFailed,
-          loginFailedMessage: copy.loginFailed,
-          silentLoginFailedMessage: copy.silentLoginFailed,
-          readScheduleLabel: copy.readSchedule,
-          onScheduleHtml: _readSchedule,
-          initialFunction: function,
-        ),
-      ),
+    final navigator = _navigatorKey.currentState;
+    if (navigator == null) {
+      throw StateError('The app navigator is not ready.');
+    }
+    final contentFunction =
+        function != null &&
+            function.isReadOnly &&
+            function.name != '履修登録状況照会' &&
+            function.name != '新着掲示'
+        ? function
+        : null;
+    final page = PortalWebViewPage(
+      credentials: widget.credentialStore,
+      title: function?.name ?? copy.openPortal,
+      externalSiteLabel: copy.externalSite,
+      navigationFallbackMessage: copy.navigationFallback,
+      loadFailedMessage: copy.portalLoadFailed,
+      loginFailedMessage: copy.loginFailed,
+      silentLoginFailedMessage: copy.silentLoginFailed,
+      readScheduleLabel: copy.readSchedule,
+      onScheduleHtml: _readSchedule,
+      onNoticesHtml: function?.name == '新着掲示' ? _readNotices : null,
+      onFunctionHtml: contentFunction != null
+          ? (html) => _readFunctionContent(contentFunction, html)
+          : null,
+      initialCredentials: initialCredentials,
+      closeOnAuthentication: closeOnAuthentication,
+      backgroundSession: backgroundSession,
+      initialChildTitle: initialChildTitle,
+      onAuthenticated: () async {
+        if (!mounted) return;
+        setState(() {
+          _hasCredentials = true;
+          _selectedTab = 0;
+          _credentialsError = null;
+        });
+      },
+      initialFunction: function,
+    );
+    if (backgroundSession) {
+      navigator.push(
+        PageRouteBuilder<void>(opaque: false, pageBuilder: (_, _, _) => page),
+      );
+    } else {
+      navigator.push(MaterialPageRoute<void>(builder: (_) => page));
+    }
+  }
+
+  Future<void> _clearCredentials() async {
+    await clearPortalCredentials(
+      credentials: widget.credentialStore,
+      session: widget.sessionCleaner,
+    );
+    if (!mounted) return;
+    setState(() {
+      _hasCredentials = false;
+      _selectedTab = 0;
+      _portalCourses = null;
+      _scheduleError = null;
+      _notices = null;
+      _noticesError = null;
+      _selectedFunction = null;
+      _functionContent = null;
+      _functionError = null;
+    });
+  }
+
+  void _submitCredentials(PortalCredentials credentials) {
+    _openPortal(
+      AppCopy.of(_language),
+      initialCredentials: credentials,
+      closeOnAuthentication: true,
     );
   }
 
@@ -244,6 +529,7 @@ class _MelosAppState extends State<MelosApp> {
     final copy = AppCopy.of(_language);
     final scheme = ColorScheme.fromSeed(seedColor: const Color(0xFF0052D9));
     return MaterialApp(
+      navigatorKey: _navigatorKey,
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
@@ -269,152 +555,153 @@ class _MelosAppState extends State<MelosApp> {
           scrolledUnderElevation: 0,
         ),
       ),
-      home: Scaffold(
-        appBar: AppBar(
-          leading: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Image.asset('assets/images/emblem.png', fit: BoxFit.contain),
-          ),
-          title: Text(copy.pageTitles[_selectedTab]),
-        ),
-        body: IndexedStack(
-          index: _selectedTab,
-          children: [
-            _HomePage(
+      home: !_credentialsLoaded
+          ? _StatusPage(message: copy.authenticationChecking)
+          : _credentialsError != null
+          ? _CredentialRecoveryPage(
               copy: copy,
-              onShowNotices: () => setState(() => _selectedTab = 2),
-            ),
-            _TimetablePage(
-              copy: copy,
-              courses: _portalCourses,
-              scheduleError: _scheduleError,
-              onReadSchedule: () => _startScheduleRead(context, copy),
-            ),
-            _PlaceholderPage(copy: copy),
-            _AllFunctionsPage(
-              copy: copy,
-              onOpenFunction: (function) =>
-                  _openPortal(context, copy, function: function),
-            ),
-            _MyPage(
-              copy: copy,
-              selectedLanguage: _language,
-              onOpenPortal: () => _openPortal(context, copy),
-              onClearCredentials: () => clearPortalCredentials(
-                credentials: widget.credentialStore,
-                session: widget.sessionCleaner,
+              error: _credentialsError!,
+              onRetry: _loadCredentials,
+            )
+          : !_hasCredentials
+          ? _LoginPage(copy: copy, onSubmit: _submitCredentials)
+          : Scaffold(
+              appBar: AppBar(
+                leading: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Image.asset(
+                    'assets/images/emblem.png',
+                    fit: BoxFit.contain,
+                  ),
+                ),
+                title: Text(
+                  _selectedTab == 3 && _selectedFunction != null
+                      ? _selectedFunction!.name
+                      : copy.pageTitles[_selectedTab],
+                ),
               ),
-              onLanguageChanged: (language) {
-                setState(() => _language = language);
-              },
-            ),
-          ],
-        ),
-        bottomNavigationBar: NavigationBar(
-          selectedIndex: _selectedTab,
-          onDestinationSelected: (index) {
-            setState(() => _selectedTab = index);
-          },
-          destinations: [
-            NavigationDestination(
-              icon: const Icon(Icons.home_outlined),
-              selectedIcon: const Icon(Icons.home),
-              label: copy.navigation[0],
-            ),
-            NavigationDestination(
-              icon: const Icon(Icons.calendar_month_outlined),
-              selectedIcon: const Icon(Icons.calendar_month),
-              label: copy.navigation[1],
-            ),
-            NavigationDestination(
-              icon: Badge(
-                label: const Text('3'),
-                child: const Icon(Icons.notifications_outlined),
+              body: IndexedStack(
+                index: _selectedTab,
+                children: [
+                  _HomePage(
+                    copy: copy,
+                    courses: _portalCourses,
+                    notices: _notices,
+                    onShowNotices: () => setState(() => _selectedTab = 2),
+                    onShowTimetable: () => setState(() => _selectedTab = 1),
+                    onReadSchedule: () => _startScheduleRead(copy),
+                  ),
+                  _TimetablePage(
+                    copy: copy,
+                    courses: _portalCourses,
+                    scheduleError: _scheduleError,
+                    onReadSchedule: () => _startScheduleRead(copy),
+                  ),
+                  _NoticesPage(
+                    copy: copy,
+                    notices: _notices,
+                    error: _noticesError,
+                    onReadNotices: () => _startNoticesRead(copy),
+                    onOpenNotice: (notice) => _openNotice(copy, notice),
+                  ),
+                  _AllFunctionsPage(
+                    copy: copy,
+                    selectedFunction: _selectedFunction,
+                    content: _functionContent,
+                    error: _functionError,
+                    onBack: () {
+                      setState(() {
+                        _selectedFunction = null;
+                        _functionContent = null;
+                        _functionError = null;
+                      });
+                    },
+                    onOpenFunction: (function) => _openFunction(copy, function),
+                  ),
+                  _MyPage(
+                    copy: copy,
+                    isAuthenticated: _hasCredentials,
+                    selectedLanguage: _language,
+                    onOpenPortal: () => _openPortal(copy),
+                    onClearCredentials: _clearCredentials,
+                    onLanguageChanged: (language) {
+                      setState(() => _language = language);
+                    },
+                  ),
+                ],
               ),
-              selectedIcon: Badge(
-                label: const Text('3'),
-                child: const Icon(Icons.notifications),
+              bottomNavigationBar: NavigationBar(
+                selectedIndex: _selectedTab,
+                onDestinationSelected: (index) {
+                  setState(() => _selectedTab = index);
+                },
+                destinations: [
+                  NavigationDestination(
+                    icon: const Icon(Icons.home_outlined),
+                    selectedIcon: const Icon(Icons.home),
+                    label: copy.navigation[0],
+                  ),
+                  NavigationDestination(
+                    icon: const Icon(Icons.calendar_month_outlined),
+                    selectedIcon: const Icon(Icons.calendar_month),
+                    label: copy.navigation[1],
+                  ),
+                  NavigationDestination(
+                    icon: const Icon(Icons.notifications_outlined),
+                    selectedIcon: const Icon(Icons.notifications),
+                    label: copy.navigation[2],
+                  ),
+                  NavigationDestination(
+                    icon: const Icon(Icons.grid_view_outlined),
+                    selectedIcon: const Icon(Icons.grid_view),
+                    label: copy.navigation[3],
+                  ),
+                  NavigationDestination(
+                    icon: const Icon(Icons.person_outlined),
+                    selectedIcon: const Icon(Icons.person),
+                    label: copy.navigation[4],
+                  ),
+                ],
               ),
-              label: copy.navigation[2],
             ),
-            NavigationDestination(
-              icon: const Icon(Icons.grid_view_outlined),
-              selectedIcon: const Icon(Icons.grid_view),
-              label: copy.navigation[3],
-            ),
-            NavigationDestination(
-              icon: const Icon(Icons.person_outlined),
-              selectedIcon: const Icon(Icons.person),
-              label: copy.navigation[4],
-            ),
-          ],
-        ),
-      ),
     );
   }
 }
 
 class _HomePage extends StatelessWidget {
-  const _HomePage({required this.copy, required this.onShowNotices});
+  const _HomePage({
+    required this.copy,
+    required this.courses,
+    required this.notices,
+    required this.onShowNotices,
+    required this.onShowTimetable,
+    required this.onReadSchedule,
+  });
 
   final AppCopy copy;
+  final List<CourseEntry>? courses;
+  final List<PortalNotice>? notices;
   final VoidCallback onShowNotices;
-
-  static const _lessons = [
-    _SampleLesson(
-      name: '架空サンプル科目 A',
-      time: '09:30–11:00',
-      room: '架空教室 101',
-      teacher: '架空の担当教員',
-    ),
-    _SampleLesson(
-      name: '架空サンプル科目 B',
-      time: '13:20–14:50',
-      room: '架空教室 202',
-      teacher: '架空の担当教員',
-    ),
-  ];
+  final VoidCallback onShowTimetable;
+  final VoidCallback onReadSchedule;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final todayCourses = courses
+        ?.where((course) => course.weekday == DateTime.now().weekday)
+        .toList();
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        Text(
-          copy.sampleData,
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: scheme.onSurfaceVariant,
-          ),
-        ),
-        const SizedBox(height: 12),
-        Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: const Color(0xFFFFF8E1),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: const Color(0xFFF0D98C)),
-          ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(Icons.campaign_outlined, color: scheme.onSurfaceVariant),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(copy.reminder, style: theme.textTheme.bodyMedium),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
         Card(
           child: ListTile(
-            leading: Badge(
-              label: const Text('3'),
-              child: Icon(Icons.notifications_outlined, color: scheme.primary),
-            ),
+            leading: Icon(Icons.notifications_outlined, color: scheme.primary),
             title: Text(copy.unreadNotices),
+            subtitle: Text(
+              notices == null ? copy.noticesEmpty : '${notices!.length}',
+            ),
             trailing: const Icon(Icons.chevron_right),
             onTap: onShowNotices,
           ),
@@ -427,88 +714,55 @@ class _HomePage extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 8),
-        for (final lesson in _lessons) ...[
-          _LessonCard(lesson: lesson),
-          const SizedBox(height: 12),
-        ],
-      ],
-    );
-  }
-}
-
-class _SampleLesson {
-  const _SampleLesson({
-    required this.name,
-    required this.time,
-    required this.room,
-    required this.teacher,
-  });
-
-  final String name;
-  final String time;
-  final String room;
-  final String teacher;
-}
-
-class _LessonCard extends StatelessWidget {
-  const _LessonCard({required this.lesson});
-
-  final _SampleLesson lesson;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Container(
-                width: 4,
-                decoration: BoxDecoration(
-                  color: scheme.primary,
-                  borderRadius: BorderRadius.circular(2),
+        if (todayCourses == null)
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.calendar_today_outlined),
+              title: Text(copy.readSchedule),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: onReadSchedule,
+            ),
+          )
+        else if (todayCourses.isEmpty)
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.event_busy_outlined),
+              title: Text(copy.scheduleEmpty),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: onShowTimetable,
+            ),
+          )
+        else
+          for (final course in todayCourses)
+            Card(
+              margin: const EdgeInsets.only(bottom: 12),
+              child: ListTile(
+                title: Text(
+                  course.name,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(
-                      lesson.name,
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${lesson.room} · ${lesson.teacher}',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
+                subtitle: Text(
+                  [
+                    copy.periodTimes[course.period - 1],
+                    course.room,
+                    if (course.teacher != null) course.teacher!,
+                  ].join('\n'),
                 ),
+                isThreeLine: course.teacher != null,
+                onTap: onShowTimetable,
               ),
-              const SizedBox(width: 8),
-              Center(
-                child: Chip(
-                  label: Text(lesson.time),
-                  backgroundColor: scheme.primaryContainer,
-                  labelStyle: TextStyle(color: scheme.onPrimaryContainer),
-                  side: BorderSide.none,
-                  visualDensity: VisualDensity.compact,
-                ),
-              ),
-            ],
+            ),
+        if (todayCourses != null)
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: onShowTimetable,
+              child: Text(copy.viewTimetable),
+            ),
           ),
-        ),
-      ),
+      ],
     );
   }
 }
@@ -533,75 +787,14 @@ class _TimetablePage extends StatefulWidget {
 class _TimetablePageState extends State<_TimetablePage> {
   AcademicTerm _term = AcademicTerm.first;
 
-  static const _periodTimes = [
-    '09:30–11:00',
-    '11:10–12:40',
-    '13:20–14:50',
-    '15:00–16:30',
-    '16:40–18:10',
-  ];
-
-  static const _sampleCourses = <CourseEntry>[
-    CourseEntry(
-      weekday: 1,
-      period: 1,
-      name: '架空地域政策学',
-      room: '架空教室 101',
-      teacher: '架空担当教員 A',
-    ),
-    CourseEntry(
-      weekday: 1,
-      period: 1,
-      name: '架空統計入門',
-      room: '架空教室 202',
-      teacher: '架空担当教員 B',
-    ),
-    CourseEntry(
-      weekday: 3,
-      period: 2,
-      name: '架空データ分析演習',
-      room: '架空教室 303',
-      teacher: '架空担当教員 C',
-    ),
-    CourseEntry(
-      weekday: 6,
-      period: 4,
-      name: '架空土曜演習',
-      room: '架空教室 404',
-      teacher: '架空担当教員 D',
-    ),
-    CourseEntry(
-      weekday: 5,
-      period: 2,
-      name: '架空地域における持続可能な観光計画のための政策分析演習',
-      room: '架空教室 707',
-      teacher: '架空担当教員 G',
-    ),
-    CourseEntry(
-      weekday: 1,
-      period: 1,
-      name: '架空プロジェクト実践',
-      room: '架空教室 505',
-      teacher: '架空担当教員 E',
-      term: AcademicTerm.second,
-    ),
-    CourseEntry(
-      weekday: 4,
-      period: 3,
-      name: '架空地域調査法',
-      room: '架空教室 606',
-      teacher: '架空担当教員 F',
-      term: AcademicTerm.second,
-    ),
-  ];
-
   @override
   Widget build(BuildContext context) {
     final copy = widget.copy;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final allCourses = widget.courses ?? _sampleCourses;
-    final termCourses = allCourses.where((course) => course.term == _term);
+    final termCourses = (widget.courses ?? const <CourseEntry>[]).where(
+      (course) => course.term == _term,
+    );
     final grid = buildWeekGrid(termCourses.toList());
     final now = DateTime.now();
     final monday = now.subtract(Duration(days: now.weekday - 1));
@@ -615,7 +808,7 @@ class _TimetablePageState extends State<_TimetablePage> {
       padding: const EdgeInsets.all(16),
       children: [
         Text(
-          widget.courses == null ? copy.sampleData : copy.portalData,
+          copy.portalData,
           style: theme.textTheme.bodySmall?.copyWith(
             color: scheme.onSurfaceVariant,
           ),
@@ -651,11 +844,15 @@ class _TimetablePageState extends State<_TimetablePage> {
               title: Text(error),
             ),
           )
-        else if (widget.courses != null && termCourses.isEmpty)
+        else if (widget.courses == null || termCourses.isEmpty)
           Card(
             child: ListTile(
               leading: const Icon(Icons.event_busy_outlined),
-              title: Text(copy.scheduleEmpty),
+              title: Text(
+                widget.courses == null
+                    ? copy.portalContentEmpty
+                    : copy.scheduleEmpty,
+              ),
             ),
           )
         else
@@ -771,7 +968,7 @@ class _TimetablePageState extends State<_TimetablePage> {
           ),
           const SizedBox(height: 4),
           Text(
-            _periodTimes[period],
+            widget.copy.periodTimes[period],
             style: theme.textTheme.bodySmall?.copyWith(
               color: scheme.onSurfaceVariant,
             ),
@@ -821,6 +1018,17 @@ class _TimetablePageState extends State<_TimetablePage> {
                 color: scheme.onSurfaceVariant,
               ),
             ),
+            if (courses[index].teacher case final teacher?) ...[
+              const SizedBox(height: 2),
+              Text(
+                teacher,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
           ],
         ],
       ),
@@ -828,48 +1036,317 @@ class _TimetablePageState extends State<_TimetablePage> {
   }
 }
 
-class _PlaceholderPage extends StatelessWidget {
-  const _PlaceholderPage({required this.copy});
+class _NoticesPage extends StatelessWidget {
+  const _NoticesPage({
+    required this.copy,
+    required this.notices,
+    required this.error,
+    required this.onReadNotices,
+    required this.onOpenNotice,
+  });
 
   final AppCopy copy;
+  final List<PortalNotice>? notices;
+  final String? error;
+  final VoidCallback onReadNotices;
+  final ValueChanged<PortalNotice> onOpenNotice;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.construction_outlined,
-              size: 48,
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-            const SizedBox(height: 16),
-            Text(
-              copy.inDevelopment,
-              style: theme.textTheme.bodyLarge?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-              textAlign: TextAlign.center,
-            ),
-          ],
+    final scheme = Theme.of(context).colorScheme;
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        OutlinedButton.icon(
+          onPressed: onReadNotices,
+          icon: const Icon(Icons.refresh),
+          label: Text(copy.readNotices),
         ),
+        const SizedBox(height: 12),
+        if (error != null)
+          Card(
+            child: ListTile(
+              leading: Icon(Icons.error_outline, color: scheme.error),
+              title: Text(error!),
+            ),
+          )
+        else if (notices == null || notices!.isEmpty)
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.notifications_none),
+              title: Text(notices == null ? copy.noticesEmpty : copy.noNotices),
+            ),
+          )
+        else
+          for (final notice in notices!)
+            Card(
+              margin: const EdgeInsets.only(bottom: 12),
+              clipBehavior: Clip.antiAlias,
+              child: ListTile(
+                title: Text(notice.title),
+                subtitle: Text('${notice.date}\n${notice.summary}'),
+                isThreeLine: true,
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => onOpenNotice(notice),
+              ),
+            ),
+      ],
+    );
+  }
+}
+
+class _PortalContentPage extends StatelessWidget {
+  const _PortalContentPage({
+    required this.copy,
+    required this.content,
+    required this.error,
+    required this.onBack,
+  });
+
+  final AppCopy copy;
+  final PortalContent? content;
+  final String? error;
+  final VoidCallback onBack;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final value = content;
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: onBack,
+            icon: const Icon(Icons.arrow_back),
+            label: Text(copy.back),
+          ),
+        ),
+        if (error != null)
+          Card(
+            child: ListTile(
+              leading: Icon(Icons.error_outline, color: scheme.error),
+              title: Text(error!),
+            ),
+          )
+        else if (value == null)
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.info_outline),
+              title: Text(copy.portalContentEmpty),
+            ),
+          )
+        else ...[
+          for (final heading in value.headings)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(
+                heading,
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          for (final paragraph in value.paragraphs)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(paragraph),
+            ),
+          for (final table in value.tables) ...[
+            if (table.headers.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  table.headers.join(' · '),
+                  style: theme.textTheme.titleSmall,
+                ),
+              ),
+            Card(
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                children: [
+                  for (var index = 0; index < table.rows.length; index++) ...[
+                    if (index > 0) const Divider(height: 1),
+                    ListTile(
+                      title: Text(table.rows[index].first),
+                      subtitle: table.rows[index].length > 1
+                          ? Text(table.rows[index].skip(1).join('\n'))
+                          : null,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+        ],
+      ],
+    );
+  }
+}
+
+class _LoginPage extends StatefulWidget {
+  const _LoginPage({required this.copy, required this.onSubmit});
+
+  final AppCopy copy;
+  final ValueChanged<PortalCredentials> onSubmit;
+
+  @override
+  State<_LoginPage> createState() => _LoginPageState();
+}
+
+class _LoginPageState extends State<_LoginPage> {
+  final _formKey = GlobalKey<FormState>();
+  final _studentId = TextEditingController();
+  final _password = TextEditingController();
+
+  @override
+  void dispose() {
+    _studentId.dispose();
+    _password.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final copy = widget.copy;
+    return Scaffold(
+      appBar: AppBar(
+        leading: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Image.asset('assets/images/emblem.png', fit: BoxFit.contain),
+        ),
+        title: Text(copy.loginTitle),
+      ),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: Form(
+            key: _formKey,
+            child: ListView(
+              padding: const EdgeInsets.all(24),
+              shrinkWrap: true,
+              children: [
+                Text(copy.loginRequired),
+                const SizedBox(height: 16),
+                TextFormField(
+                  controller: _studentId,
+                  decoration: InputDecoration(labelText: copy.studentId),
+                  textInputAction: TextInputAction.next,
+                  validator: (value) => value == null || value.trim().isEmpty
+                      ? copy.requiredField
+                      : null,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _password,
+                  decoration: InputDecoration(labelText: copy.password),
+                  obscureText: true,
+                  textInputAction: TextInputAction.done,
+                  validator: (value) => value == null || value.isEmpty
+                      ? copy.requiredField
+                      : null,
+                  onFieldSubmitted: (_) => _submit(),
+                ),
+                const SizedBox(height: 16),
+                FilledButton(onPressed: _submit, child: Text(copy.login)),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _submit() {
+    if (!_formKey.currentState!.validate()) return;
+    widget.onSubmit(
+      PortalCredentials(
+        username: _studentId.text.trim(),
+        password: _password.text,
       ),
     );
   }
 }
 
-class _AllFunctionsPage extends StatelessWidget {
-  const _AllFunctionsPage({required this.copy, required this.onOpenFunction});
+class _StatusPage extends StatelessWidget {
+  const _StatusPage({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const CircularProgressIndicator(),
+          const SizedBox(height: 12),
+          Text(message),
+        ],
+      ),
+    ),
+  );
+}
+
+class _CredentialRecoveryPage extends StatelessWidget {
+  const _CredentialRecoveryPage({
+    required this.copy,
+    required this.error,
+    required this.onRetry,
+  });
 
   final AppCopy copy;
+  final String error;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(error, textAlign: TextAlign.center),
+            const SizedBox(height: 16),
+            FilledButton(onPressed: onRetry, child: Text(copy.login)),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class _AllFunctionsPage extends StatelessWidget {
+  const _AllFunctionsPage({
+    required this.copy,
+    required this.selectedFunction,
+    required this.content,
+    required this.error,
+    required this.onBack,
+    required this.onOpenFunction,
+  });
+
+  final AppCopy copy;
+  final PortalFunction? selectedFunction;
+  final PortalContent? content;
+  final String? error;
+  final VoidCallback onBack;
   final ValueChanged<PortalFunction> onOpenFunction;
 
   @override
   Widget build(BuildContext context) {
+    if (selectedFunction != null) {
+      return _PortalContentPage(
+        copy: copy,
+        content: content,
+        error: error,
+        onBack: onBack,
+      );
+    }
     final theme = Theme.of(context);
     final groups = <String, List<PortalFunction>>{};
     for (final function in [...portalFunctions, ...externalPortalFunctions]) {
@@ -879,13 +1356,6 @@ class _AllFunctionsPage extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        Text(
-          copy.sampleData,
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
-        const SizedBox(height: 12),
         for (final group in groups.entries) ...[
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
@@ -933,6 +1403,7 @@ class _AllFunctionsPage extends StatelessWidget {
 class _MyPage extends StatelessWidget {
   const _MyPage({
     required this.copy,
+    required this.isAuthenticated,
     required this.selectedLanguage,
     required this.onOpenPortal,
     required this.onClearCredentials,
@@ -940,6 +1411,7 @@ class _MyPage extends StatelessWidget {
   });
 
   final AppCopy copy;
+  final bool isAuthenticated;
   final AppLanguage selectedLanguage;
   final VoidCallback onOpenPortal;
   final Future<void> Function() onClearCredentials;
@@ -963,10 +1435,15 @@ class _MyPage extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        Text(
-          copy.inDevelopment,
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: scheme.onSurfaceVariant,
+        Card(
+          child: ListTile(
+            leading: Icon(
+              isAuthenticated ? Icons.verified_user_outlined : Icons.person_off,
+              color: isAuthenticated ? scheme.primary : scheme.onSurfaceVariant,
+            ),
+            title: Text(
+              isAuthenticated ? copy.authenticated : copy.unauthenticated,
+            ),
           ),
         ),
         const SizedBox(height: 16),
@@ -1005,31 +1482,33 @@ class _MyPage extends StatelessWidget {
                 trailing: const Icon(Icons.chevron_right),
                 onTap: onOpenPortal,
               ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(Icons.logout),
-                title: Text(copy.clearCredentials),
-                onTap: () async {
-                  final messenger = ScaffoldMessenger.of(context);
-                  try {
-                    await onClearCredentials();
-                    if (!context.mounted) return;
-                    messenger.showSnackBar(
-                      SnackBar(content: Text(copy.credentialsCleared)),
-                    );
-                  } on PlatformException {
-                    if (!context.mounted) return;
-                    messenger.showSnackBar(
-                      SnackBar(content: Text(copy.clearFailed)),
-                    );
-                  } on StateError {
-                    if (!context.mounted) return;
-                    messenger.showSnackBar(
-                      SnackBar(content: Text(copy.clearFailed)),
-                    );
-                  }
-                },
-              ),
+              if (isAuthenticated) ...[
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.logout),
+                  title: Text(copy.clearCredentials),
+                  onTap: () async {
+                    final messenger = ScaffoldMessenger.of(context);
+                    try {
+                      await onClearCredentials();
+                      if (!context.mounted) return;
+                      messenger.showSnackBar(
+                        SnackBar(content: Text(copy.credentialsCleared)),
+                      );
+                    } on PlatformException {
+                      if (!context.mounted) return;
+                      messenger.showSnackBar(
+                        SnackBar(content: Text(copy.clearFailed)),
+                      );
+                    } on StateError {
+                      if (!context.mounted) return;
+                      messenger.showSnackBar(
+                        SnackBar(content: Text(copy.clearFailed)),
+                      );
+                    }
+                  },
+                ),
+              ],
             ],
           ),
         ),

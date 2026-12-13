@@ -62,7 +62,7 @@
 - 数据一律虚构（架空科目），绝不写入真实课程/教室信息。
 
 ## 11 校徽与启动页
-- 校徽：名古屋経済大学公式シンボルマーク（学校官网 design-logo 页的 NUE_mark_c_high.png，1181×1181，透明底）。
+- 校徽：名古屋経済大学公式シンボルマーク（官网 design-logo 页提供的 `2-NUE_mark_c_high.png`，1181×1181，透明底）。
 - 图形与颜色一律不改；只做透明边距的居中裁切。
 - 用途：AppBar leading（32px）、启动画面（web/index.html）、全套应用图标（Android/iOS/Web，flutter_launcher_icons 生成）。
 - 本软件是学生自制的非官方应用，校徽版权归名古屋经济大学所有。

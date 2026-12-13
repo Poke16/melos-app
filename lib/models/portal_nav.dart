@@ -14,6 +14,7 @@ class PortalFunction {
   final String arrivalTitle;
   final AccessType access;
   final String? externalUrl;
+  final bool isReadOnly;
 
   const PortalFunction({
     required this.tabId,
@@ -23,6 +24,7 @@ class PortalFunction {
     String? arrivalTitle,
     required this.access,
     this.externalUrl,
+    this.isReadOnly = false,
   }) : childTarget = childTarget ?? name,
        arrivalTitle = arrivalTitle ?? name;
 }
