@@ -45,6 +45,7 @@ class AppCopy {
     required this.loginTitle,
     required this.studentId,
     required this.password,
+    required this.rememberPassword,
     required this.login,
     required this.authenticationChecking,
     required this.authenticationLoadFailed,
@@ -137,6 +138,7 @@ class AppCopy {
     loginTitle: 'MELOS にログイン',
     studentId: '学籍番号',
     password: 'パスワード',
+    rememberPassword: 'パスワードを保存する',,
     login: 'ログイン',
     authenticationChecking: '認証情報を確認しています…',
     authenticationLoadFailed: '認証情報を確認できませんでした。再試行してください。',
@@ -187,6 +189,7 @@ class AppCopy {
     loginTitle: '登录 MELOS',
     studentId: '学号',
     password: '密码',
+    rememberPassword: '记住密码',,
     login: '登录',
     authenticationChecking: '正在检查登录信息…',
     authenticationLoadFailed: '无法读取登录信息，请重试。',
@@ -239,6 +242,7 @@ class AppCopy {
     loginTitle: 'Sign in to MELOS',
     studentId: 'Student ID',
     password: 'Password',
+    rememberPassword: 'Remember password',,
     login: 'Sign in',
     authenticationChecking: 'Checking saved credentials…',
     authenticationLoadFailed: 'Could not read credentials. Try again.',
@@ -276,12 +280,14 @@ class MelosApp extends StatefulWidget {
     this.sessionCleaner = const WebViewPortalSessionCleaner(),
     @visibleForTesting this.initialCourses,
     @visibleForTesting this.enableStartupSilentLogin = true,
+    @visibleForTesting this.rememberPasswordStore = const RememberPasswordStore(),
   });
 
   final CredentialStore credentialStore;
   final PortalSessionCleaner sessionCleaner;
   final List<CourseEntry>? initialCourses;
   final bool enableStartupSilentLogin;
+  final RememberPasswordStore rememberPasswordStore;
 
   @override
   State<MelosApp> createState() => _MelosAppState();
@@ -293,6 +299,8 @@ class _MelosAppState extends State<MelosApp> {
   int _selectedTab = 0;
   bool _credentialsLoaded = false;
   bool _hasCredentials = false;
+  bool _rememberPassword = true;
+  PortalCredentials? _inMemoryCredentials;
   String? _credentialsError;
   List<CourseEntry>? _portalCourses;
   final Map<AcademicTerm, List<CourseEntry>> _scheduleCache = {};
@@ -318,14 +326,19 @@ class _MelosAppState extends State<MelosApp> {
 
   Future<void> _loadCredentials() async {
     try {
+      final rememberPassword = await widget.rememberPasswordStore.read();
       final saved = await widget.credentialStore.read();
       if (!mounted) return;
+      if (saved != null && !rememberPassword) {
+        await widget.credentialStore.delete();
+      }
       setState(() {
-        _hasCredentials = saved != null;
+        _rememberPassword = rememberPassword;
+        _hasCredentials = saved != null && rememberPassword;
         _credentialsLoaded = true;
         _credentialsError = null;
       });
-      if (saved != null && widget.enableStartupSilentLogin) {
+      if (saved != null && rememberPassword && widget.enableStartupSilentLogin) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && _hasCredentials) {
             _openPortal(
@@ -334,6 +347,28 @@ class _MelosAppState extends State<MelosApp> {
               backgroundSession: true,
             );
           }
+        });
+      }
+    } on PlatformException {
+      if (!mounted) return;
+      setState(() {
+        _credentialsLoaded = true;
+        _credentialsError = AppCopy.of(_language).authenticationLoadFailed;
+      });
+    } on MissingPluginException {
+      if (!mounted) return;
+      setState(() {
+        _credentialsLoaded = true;
+        _credentialsError = AppCopy.of(_language).authenticationLoadFailed;
+      });
+    } on FormatException {
+      if (!mounted) return;
+      setState(() {
+        _credentialsLoaded = true;
+        _credentialsError = AppCopy.of(_language).authenticationLoadFailed;
+      });
+    }
+  }
         });
       }
     } on PlatformException {
@@ -491,6 +526,17 @@ class _MelosAppState extends State<MelosApp> {
       initialCredentials: initialCredentials,
       closeOnAuthentication: closeOnAuthentication,
       backgroundSession: backgroundSession,
+      rememberPassword: _rememberPassword,
+      onCredentialsAuthenticated: (credentials) {
+        _inMemoryCredentials = credentials;
+      },
+      onSessionExpired: () {
+        if (!mounted) return;
+        setState(() {
+          _hasCredentials = false;
+          _inMemoryCredentials = null;
+        });
+      },
       initialChildTitle: initialChildTitle,
       onBackgroundSessionFinished: () {
         if (backgroundSessionEntry?.mounted == true) {
@@ -526,6 +572,7 @@ class _MelosAppState extends State<MelosApp> {
     if (!mounted) return;
     setState(() {
       _hasCredentials = false;
+      _inMemoryCredentials = null;
       _selectedTab = 0;
       _scheduleCache.clear();
       _portalCourses = null;
@@ -538,12 +585,28 @@ class _MelosAppState extends State<MelosApp> {
     });
   }
 
-  void _submitCredentials(PortalCredentials credentials) {
+  Future<void> _submitCredentials(PortalCredentials credentials) async {
+    if (!_rememberPassword) {
+      await widget.credentialStore.delete();
+    }
     _openPortal(
       AppCopy.of(_language),
       initialCredentials: credentials,
       closeOnAuthentication: true,
     );
+  }
+
+  Future<void> _setRememberPassword(bool value) async {
+    await widget.rememberPasswordStore.write(value);
+    if (!value) {
+      await widget.credentialStore.delete();
+    } else if (_inMemoryCredentials != null) {
+      await widget.credentialStore.write(_inMemoryCredentials!);
+    }
+    if (!mounted) return;
+    setState(() {
+      _rememberPassword = value;
+    });
   }
 
   @override
@@ -586,7 +649,12 @@ class _MelosAppState extends State<MelosApp> {
               onRetry: _loadCredentials,
             )
           : !_hasCredentials
-          ? _LoginPage(copy: copy, onSubmit: _submitCredentials)
+          ? _LoginPage(
+                        copy: copy,
+                        onSubmit: _submitCredentials,
+                        rememberPassword: _rememberPassword,
+                        onRememberPasswordChanged: _setRememberPassword,
+                      )
           : Scaffold(
               appBar: AppBar(
                 leading: Padding(
@@ -646,6 +714,8 @@ class _MelosAppState extends State<MelosApp> {
                     selectedLanguage: _language,
                     onOpenPortal: () => _openPortal(copy),
                     onClearCredentials: _clearCredentials,
+                    rememberPassword: _rememberPassword,
+                    onRememberPasswordChanged: _setRememberPassword,
                     onLanguageChanged: (language) {
                       setState(() => _language = language);
                     },
@@ -1212,9 +1282,11 @@ class _PortalContentPage extends StatelessWidget {
 }
 
 class _LoginPage extends StatefulWidget {
-  const _LoginPage({required this.copy, required this.onSubmit});
+  const _LoginPage({required this.copy, required this.onSubmit, required this.rememberPassword, required this.onRememberPasswordChanged});
 
   final AppCopy copy;
+  final bool rememberPassword;
+  final ValueChanged<bool> onRememberPasswordChanged;
   final ValueChanged<PortalCredentials> onSubmit;
 
   @override
@@ -1275,6 +1347,11 @@ class _LoginPageState extends State<_LoginPage> {
                   onFieldSubmitted: (_) => _submit(),
                 ),
                 const SizedBox(height: 16),
+                SwitchListTile(
+                  title: Text(widget.copy.rememberPassword),
+                  value: widget.rememberPassword,
+                  onChanged: widget.onRememberPasswordChanged,
+                ),
                 FilledButton(onPressed: _submit, child: Text(copy.login)),
               ],
             ),
@@ -1431,6 +1508,8 @@ class _MyPage extends StatelessWidget {
     required this.selectedLanguage,
     required this.onOpenPortal,
     required this.onClearCredentials,
+    required this.rememberPassword,
+    required this.onRememberPasswordChanged,
     required this.onLanguageChanged,
   });
 
@@ -1439,6 +1518,8 @@ class _MyPage extends StatelessWidget {
   final AppLanguage selectedLanguage;
   final VoidCallback onOpenPortal;
   final Future<void> Function() onClearCredentials;
+  final bool rememberPassword;
+  final ValueChanged<bool> onRememberPasswordChanged;
   final ValueChanged<AppLanguage> onLanguageChanged;
 
   String _label(AppLanguage language) {
@@ -1500,6 +1581,11 @@ class _MyPage extends StatelessWidget {
           clipBehavior: Clip.antiAlias,
           child: Column(
             children: [
+              SwitchListTile(
+                title: Text(copy.rememberPassword),
+                value: rememberPassword,
+                onChanged: onRememberPasswordChanged,
+              ),
               ListTile(
                 leading: const Icon(Icons.account_balance_outlined),
                 title: Text(copy.openPortal),

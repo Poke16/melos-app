@@ -28,6 +28,9 @@ class PortalWebViewPage extends StatefulWidget {
     this.backgroundSession = false,
     this.initialChildTitle,
     this.onAuthenticated,
+    this.rememberPassword = true,
+    this.onCredentialsAuthenticated,
+    this.onSessionExpired,
     this.onBackgroundSessionFinished,
     this.initialFunction,
     super.key,
@@ -49,6 +52,19 @@ class PortalWebViewPage extends StatefulWidget {
   final bool backgroundSession;
   final String? initialChildTitle;
   final Future<void> Function()? onAuthenticated;
+
+  /// Whether credentials may be stored on disk and reused for silent
+  /// login. When false, passwords stay in memory only.
+  final bool rememberPassword;
+
+  /// Called with the credentials that just authenticated, before they are
+  /// persisted (or discarded when [rememberPassword] is false).
+  final void Function(PortalCredentials credentials)? onCredentialsAuthenticated;
+
+  /// Called when the portal shows its login page and no silent login may
+  /// be attempted, so the app can return to its own login page instead of
+  /// showing a silent-login failure banner.
+  final VoidCallback? onSessionExpired;
   final VoidCallback? onBackgroundSessionFinished;
   final PortalFunction? initialFunction;
 
@@ -380,8 +396,13 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
         _awaitingManualLogin = false;
         _submitPendingCredentials = false;
         if (pending != null) {
+          widget.onCredentialsAuthenticated?.call(pending);
           try {
-            await widget.credentials.write(pending);
+            await persistCredentialsForLogin(
+              store: widget.credentials,
+              credentials: pending,
+              rememberPassword: widget.rememberPassword,
+            );
           } on Exception {
             _logDiagnostic('credential persistence failed', url: url);
           }
@@ -422,6 +443,18 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
           _showMessage(widget.silentLoginFailedMessage);
           return null;
         }
+        if (!widget.rememberPassword) {
+          // No stored credentials may be used and no silent-login failure
+          // banner should be shown: hand the user back to the app login page.
+          if (!widget.backgroundSession) {
+            widget.onSessionExpired?.call();
+            if (mounted) {
+              Navigator.of(context).pop();
+            }
+          }
+          return null;
+        }
+
         await _trySilentLogin();
       case PortalPageState.unknown:
         return null;
@@ -430,6 +463,9 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
   }
 
   Future<void> _trySilentLogin() async {
+    if (!widget.rememberPassword) {
+      return;
+    }
     if (_silentLoginInProgress) return;
     PortalCredentials? credentials;
     try {

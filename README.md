@@ -9,7 +9,7 @@ MELOS は時間割、休講・補講、お知らせ、履修、レポート、�
 原本のポータルは情報が多く、目的の情報まで何度も画面を移動する必要があります。特に朝の確認（今日の授業、休講・補講、新しいお知らせ）が手間でした。本アプリは、まず朝に見る情報を一画面に集め、次に週の時間割、通知へと進める順序で並べます。見た目を整えるだけでなく、確認の手順そのものを短くすることが目的です。
 
 ## 機能一覧
-未ログイン時はログイン画面を表示し、確認済みの資格情報は端末の secure storage にのみ保存します。アプリに示例课程或通知を埋め込まず、読み取りに失敗した場合はエラーを表示して旧データを破棄します。
+未ログイン時はログイン画面を表示し、確認済みの資格情報は端末の secure storage にのみ保存します。ログイン画面とマイページには「パスワードを保存する」スイッチがあり、既定でオンです。オフにするとパスワードはメモリ内にのみ保持し、端末には保存しません。アプリに示例课程或通知を埋め込まず、読み取りに失敗した場合はエラーを表示して旧データを破棄します。
 
 ### コア 11 機能
 - 時間割：週の時間割をグリッドで表示する。
@@ -75,7 +75,7 @@ MELOS は時間割、休講・補講、お知らせ、履修、レポート、�
 - 本ソフトウェアは学生による非公式アプリです。校章の著作権は名古屋経済大学に帰属します。
 
 ## 中文简介
-- melos-app 是为名古屋经济大学学生做的非官方 MELOS 门户应用。登录凭据只保存在本机 secure storage；不内置虚构课表或通知。只读页面在支持的语义 HTML 结构下原生呈现，写操作只在原门户 WebView 中完成。校徽使用已获授权的官网标志，版权归名古屋经济大学所有。
+- melos-app 是为名古屋经济大学学生做的非官方 MELOS 门户应用。登录凭据只保存在本机 secure storage；登录页与设置页有「记住密码」开关（默认开启），关闭时密码只留内存、不落盘；不内置虚构课表或通知。只读页面在支持的语义 HTML 结构下原生呈现，写操作只在原门户 WebView 中完成。校徽使用已获授权的官网标志，版权归名古屋经济大学所有。
 
 ## Introduction in English
-- melos-app is an unofficial student app for the MELOS portal of Nagoya University of Economics. Credentials are stored only in local secure storage, and the app ships no fictional timetable or notices. Supported read-only semantic HTML is rendered natively; unsupported pages show an error and clear stale results. Write operations stay in the embedded portal WebView. The interface supports Japanese, Chinese, and English.
+- melos-app is an unofficial student app for the MELOS portal of Nagoya University of Economics. Credentials are stored only in local secure storage when the Remember password switch is on (it is on by default and shared by the login and settings pages); when it is off, the password is kept in memory only and never written to disk. The app ships no fictional timetable or notices. Supported read-only semantic HTML is rendered natively; unsupported pages show an error and clear stale results. Write operations stay in the embedded portal WebView. The interface supports Japanese, Chinese, and English.

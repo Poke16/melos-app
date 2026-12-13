@@ -175,3 +175,54 @@ Future<void> clearPortalCredentials({
   await credentials.delete();
   await session.clear();
 }
+
+/// Stores the user's "remember password" choice in secure storage.
+///
+/// The switch defaults to on (no value stored yet), which preserves the
+/// existing behaviour of saving credentials and silently logging in.
+class RememberPasswordStore {
+  const RememberPasswordStore([this._store = const FlutterSecureValueStore()]);
+
+  final SecureValueStore _store;
+
+  static const String _key = 'remember_password';
+
+  Future<bool> read() async => await _store.read(_key) != '0';
+
+  Future<void> write(bool value) async =>
+      _store.write(_key, value ? '1' : '0');
+}
+
+/// In-memory [SecureValueStore], for tests and for widgets that do not
+/// need the choice to survive a restart.
+class MemorySecureValueStore implements SecureValueStore {
+  final Map<String, String> _values = <String, String>{};
+
+  @override
+  Future<void> delete(String key) async {
+    _values.remove(key);
+  }
+
+  @override
+  Future<String?> read(String key) async => _values[key];
+
+  @override
+  Future<void> write(String key, String value) async {
+    _values[key] = value;
+  }
+}
+
+/// Persists [credentials] when [rememberPassword] is true; otherwise
+/// removes any previously stored credentials, so a password entered with
+/// the switch off never lands on disk.
+Future<void> persistCredentialsForLogin({
+  required CredentialStore store,
+  required PortalCredentials credentials,
+  required bool rememberPassword,
+}) async {
+  if (rememberPassword) {
+    await store.write(credentials);
+  } else {
+    await store.delete();
+  }
+}
