@@ -76,6 +76,12 @@ void main() {
     await tester.tap(find.text('時間割').last);
     await tester.pumpAndSettle();
 
+    if (academicTermForDate(DateTime.now()) == AcademicTerm.second) {
+      expect(find.text('架空プロジェクト実践'), findsOneWidget);
+      await tester.tap(find.text('前期'));
+      await tester.pumpAndSettle();
+    }
+
     expect(find.text('架空地域政策学'), findsOneWidget);
     expect(find.text('架空教室 101'), findsOneWidget);
     const longCourseName = '架空地域における持続可能な観光計画のための政策分析演習';

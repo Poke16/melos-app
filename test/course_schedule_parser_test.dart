@@ -10,17 +10,18 @@ void main() {
   String fixture(String name) =>
       File('test/fixtures/schedules/$name').readAsStringSync();
 
-  test('parses fictional weekday courses and keeps term per row', () {
-    final courses = parser.parse(fixture('fictional-week.html'));
+  test('parses a real-table layout with th period headings', () {
+    final schedule = parser.parseSchedule(fixture('fictional-week.html'));
+    final courses = schedule.courses;
 
-    expect(courses, hasLength(3));
+    expect(schedule.term, AcademicTerm.first);
+    expect(courses, hasLength(2));
     expect(courses[0].name, '架空地域政策学');
-    expect(courses[0].room, '架空教室 101');
+    expect(courses[0].room, isNull);
     expect(courses[0].teacher, '架空担当教員 A');
     expect(courses[0].term, AcademicTerm.first);
-    expect(courses[2].term, AcademicTerm.second);
-    expect(courses[2].weekday, 1);
-    expect(courses[2].period, 1);
+    expect(courses[1].weekday, 3);
+    expect(courses[1].period, 2);
   });
 
   test('parses Saturday as the sixth weekday', () {
@@ -35,17 +36,22 @@ void main() {
     expect(parser.parse(fixture('fictional-empty.html')), isEmpty);
   });
 
-  test('does not mix courses from different terms in the same grid cell', () {
-    final courses = parser.parse(fixture('fictional-week.html'));
-    final firstTerm = buildWeekGrid(
-      courses.where((course) => course.term == AcademicTerm.first).toList(),
-    );
-    final secondTerm = buildWeekGrid(
-      courses.where((course) => course.term == AcademicTerm.second).toList(),
-    );
+  test('reads the selected term and does not infer a room', () {
+    const fictionalSecondTerm = '''
+      <label><input type="radio" name="term" value="前期">前期</label>
+      <label><input type="radio" name="term" value="後期" checked>後期</label>
+      <table>
+        <tr><th>時限</th><th>月</th><th>火</th><th>水</th><th>木</th><th>金</th><th>土</th></tr>
+        <tr><th>1限</th><td>54321<br>架空後期科目<br>架空担当教員 B</td>
+          <td>未登録</td><td>未登録</td><td>未登録</td><td>未登録</td><td>未登録</td></tr>
+      </table>
+    ''';
 
-    expect(firstTerm[0][0].map((course) => course.name), ['架空地域政策学']);
-    expect(secondTerm[0][0].map((course) => course.name), ['架空プロジェクト実践']);
+    final schedule = parser.parseSchedule(fictionalSecondTerm);
+
+    expect(schedule.term, AcademicTerm.second);
+    expect(schedule.courses.single.term, AcademicTerm.second);
+    expect(schedule.courses.single.room, isNull);
   });
 
   test('rejects unsupported markup without exposing page content', () {
@@ -65,39 +71,38 @@ void main() {
   test('rejects invalid schedule coordinates', () {
     expect(
       () => parser.parse('''
-        <table data-schedule data-term="first"><tr data-weekday="7" data-period="1">
-          <td data-field="course">架空越界课程</td><td data-field="room">架空教室</td>
-        </tr></table>
+        <label><input type="radio" value="前期" checked>前期</label>
+        <table>
+          <tr><th>時限</th><th>月</th><th>火</th><th>水</th><th>木</th><th>金</th><th>土</th></tr>
+          <tr><th>1限</th><td>未登録</td><td>未登録</td><td>未登録</td><td>未登録</td><td>未登録</td><td>未登録</td></tr>
+          <tr><th>7限</th><td>架空の不正データ</td></tr>
+        </table>
       '''),
       throwsA(isA<ScheduleParseException>()),
     );
   });
 
   test(
-    'rejects an unrecognized row term instead of inheriting the table term',
-    () {
-      expect(
-        () => parser.parse('''
-        <table data-schedule data-term="first"><tr data-weekday="1" data-period="1" data-term="unknown">
-          <td data-field="course">架空课程</td><td data-field="room">架空教室</td>
-        </tr></table>
-      '''),
-        throwsA(isA<ScheduleParseException>()),
-      );
-    },
-  );
-
-  test(
     'rejects a changed non-empty table instead of reporting it as empty',
     () {
       expect(
         () => parser.parse('''
-        <table data-schedule data-term="first">
-          <tr><td>架空の変更されたテーブル形式</td></tr>
+        <label><input type="radio" value="前期" checked>前期</label>
+        <table>
+          <tr><th>時限</th><th>月</th><th>火</th><th>水</th><th>木</th><th>金</th><th>土</th></tr>
+          <tr><th>1限</th><td>未登録</td><td>未登録</td><td>未登録</td><td>未登録</td><td>未登録</td><td>未登録</td></tr>
+          <tr><td>架空の変更された形式</td></tr>
         </table>
       '''),
         throwsA(isA<ScheduleParseException>()),
       );
     },
   );
+
+  test('uses the academic term implied by the current date', () {
+    expect(academicTermForDate(DateTime(2026, 4)), AcademicTerm.first);
+    expect(academicTermForDate(DateTime(2026, 9)), AcademicTerm.first);
+    expect(academicTermForDate(DateTime(2026, 10)), AcademicTerm.second);
+    expect(academicTermForDate(DateTime(2027, 3)), AcademicTerm.second);
+  });
 }

@@ -9,6 +9,8 @@ class PortalCredentials {
 
   final String username;
   final String password;
+
+  bool get isUsable => username.trim().isNotEmpty && password.trim().isNotEmpty;
 }
 
 abstract interface class CredentialStore {
@@ -56,10 +58,14 @@ class SecureCredentialStore implements CredentialStore {
         decoded['password'] is! String) {
       throw const FormatException('Stored portal credentials are invalid.');
     }
-    return PortalCredentials(
+    final credentials = PortalCredentials(
       username: decoded['username'] as String,
       password: decoded['password'] as String,
     );
+    if (!credentials.isUsable) {
+      throw const FormatException('Stored portal credentials are empty.');
+    }
+    return credentials;
   }
 
   @override
@@ -81,14 +87,19 @@ PortalPageState portalPageStateFromIndicators({
   required bool hasLoginForm,
   required bool isAuthenticating,
   required bool hasActiveSession,
+  bool isMainPage = false,
 }) {
-  if (isAuthenticating) return PortalPageState.authenticating;
   if (hasLoginForm) return PortalPageState.login;
+  if (isMainPage) return PortalPageState.authenticated;
+  if (isAuthenticating) return PortalPageState.authenticating;
   if (hasActiveSession) return PortalPageState.authenticated;
   return PortalPageState.unknown;
 }
 
 PortalPageState portalPageStateFromHtml(String html) {
+  String normalized(String value) =>
+      value.replaceAll(RegExp(r'\s+'), '').replaceAll('　', '');
+  final normalizedHtml = normalized(html);
   final hasUsername = RegExp(
     r'''<input\b[^>]*\bname\s*=\s*["']userName["']''',
     caseSensitive: false,
@@ -101,26 +112,37 @@ PortalPageState portalPageStateFromHtml(String html) {
   ).hasMatch(html);
   return portalPageStateFromIndicators(
     hasLoginForm: hasUsername && hasPassword,
-    isAuthenticating: html.contains('now login...'),
-    hasActiveSession: html.contains('残り約30分') || html.contains('ログアウト'),
+    isAuthenticating: normalizedHtml.contains(normalized('now login...')),
+    hasActiveSession:
+        RegExp(r'残り約\d+分').hasMatch(normalizedHtml) ||
+        normalizedHtml.contains(normalized('ログアウト')),
   );
 }
 
 class SilentLoginGuard {
-  SilentLoginGuard(this.credentials);
+  SilentLoginGuard(this.credentials, {this.maxAttempts = 2});
 
   final CredentialStore credentials;
-  bool _attempted = false;
+  final int maxAttempts;
+  int _attempts = 0;
+  bool _rejected = false;
 
   Future<PortalCredentials?> beginAttempt() async {
-    if (_attempted) return null;
+    if (_rejected || _attempts >= maxAttempts) return null;
     final saved = await credentials.read();
-    if (saved != null) _attempted = true;
+    if (saved != null) _attempts++;
     return saved;
   }
 
+  bool get canRetry => !_rejected && _attempts < maxAttempts;
+
+  void rejected() {
+    _rejected = true;
+  }
+
   void authenticated() {
-    _attempted = false;
+    _attempts = 0;
+    _rejected = false;
   }
 }
 

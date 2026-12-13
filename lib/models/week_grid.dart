@@ -12,6 +12,11 @@ const int kPeriods = 5;
 
 enum AcademicTerm { first, second }
 
+AcademicTerm academicTermForDate(DateTime date) =>
+    date.month >= 4 && date.month <= 9
+    ? AcademicTerm.first
+    : AcademicTerm.second;
+
 /// 单条课程记录。
 class CourseEntry {
   /// 1 = 周一 … 7 = 周日（周课表网格仅含周一–周六）
@@ -22,7 +27,7 @@ class CourseEntry {
 
   final String name;
 
-  final String room;
+  final String? room;
   final String? teacher;
   final AcademicTerm term;
 

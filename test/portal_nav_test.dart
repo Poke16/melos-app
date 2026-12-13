@@ -4,6 +4,26 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:melos_app/models/portal_nav.dart';
 
 void main() {
+  test(
+    'portal URL validation accepts session path parameters only on portal',
+    () {
+      expect(
+        isPortalUrl(
+          Uri.parse(
+            'https://melos-s.nagoya-ku.ac.jp/campusweb/campusportal.do;jsessionid=fictional?page=main',
+          ),
+        ),
+        isTrue,
+      );
+      expect(
+        isPortalUrl(
+          Uri.parse('https://example.test/campusweb/campusportal.do'),
+        ),
+        isFalse,
+      );
+    },
+  );
+
   test('功能总数与映射表一致（36 条）', () {
     expect(portalFunctions.length, 36);
   });

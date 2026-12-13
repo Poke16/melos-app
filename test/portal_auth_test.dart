@@ -34,6 +34,64 @@ void main() {
     );
   });
 
+  test('main-page URL authenticates only when no login form is present', () {
+    expect(
+      portalPageStateFromIndicators(
+        hasLoginForm: false,
+        isAuthenticating: false,
+        hasActiveSession: false,
+        isMainPage: true,
+      ),
+      PortalPageState.authenticated,
+    );
+    expect(
+      portalPageStateFromIndicators(
+        hasLoginForm: true,
+        isAuthenticating: false,
+        hasActiveSession: false,
+        isMainPage: true,
+      ),
+      PortalPageState.login,
+    );
+    expect(
+      portalPageStateFromIndicators(
+        hasLoginForm: false,
+        isAuthenticating: true,
+        hasActiveSession: false,
+        isMainPage: true,
+      ),
+      PortalPageState.authenticated,
+    );
+  });
+
+  test('normalizes whitespace when matching active-session indicators', () {
+    expect(
+      portalPageStateFromHtml('<header>残 り 約 12 分</header>'),
+      PortalPageState.authenticated,
+    );
+  });
+
+  test('rejects empty or whitespace-only stored credentials', () async {
+    for (final serialized in [
+      '{"username":"","password":"fictional-test-password"}',
+      '{"username":"fictional-student","password":"   "}',
+    ]) {
+      final store = SecureCredentialStore(
+        storage: FakeSecureValueStore()
+          ..values['portal_credentials'] = serialized,
+      );
+      await expectLater(store.read(), throwsA(isA<FormatException>()));
+    }
+
+    expect(
+      const PortalCredentials(
+        username: '  ',
+        password: 'fictional-test-password',
+      ).isUsable,
+      isFalse,
+    );
+  });
+
   test('clearing credentials prevents a later silent login attempt', () async {
     final values = FakeSecureValueStore();
     final store = SecureCredentialStore(storage: values);
@@ -52,19 +110,38 @@ void main() {
     expect(session.wasCleared, isTrue);
   });
 
-  test('silent login is limited to one attempt until authentication', () async {
+  test(
+    'silent login permits two attempts and resets after authentication',
+    () async {
+      final store = SecureCredentialStore(storage: FakeSecureValueStore());
+      const credentials = PortalCredentials(
+        username: 'fictional-student',
+        password: 'fictional-test-password',
+      );
+      await store.write(credentials);
+      final guard = SilentLoginGuard(store);
+
+      expect((await guard.beginAttempt())?.username, credentials.username);
+      expect((await guard.beginAttempt())?.username, credentials.username);
+      expect(await guard.beginAttempt(), isNull);
+      guard.authenticated();
+      expect((await guard.beginAttempt())?.username, credentials.username);
+    },
+  );
+
+  test('a rejected silent login cannot be retried on the same page', () async {
     final store = SecureCredentialStore(storage: FakeSecureValueStore());
-    const credentials = PortalCredentials(
-      username: 'fictional-student',
-      password: 'fictional-test-password',
+    await store.write(
+      const PortalCredentials(
+        username: 'fictional-student',
+        password: 'fictional-test-password',
+      ),
     );
-    await store.write(credentials);
     final guard = SilentLoginGuard(store);
 
-    expect((await guard.beginAttempt())?.username, credentials.username);
+    expect(await guard.beginAttempt(), isNotNull);
+    guard.rejected();
     expect(await guard.beginAttempt(), isNull);
-    guard.authenticated();
-    expect((await guard.beginAttempt())?.username, credentials.username);
   });
 }
 

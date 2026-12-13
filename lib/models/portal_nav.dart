@@ -36,6 +36,13 @@ const String portalBaseUrl =
 String portalSectionUrl(String tabId) =>
     '$portalBaseUrl?page=main&tabId=$tabId';
 
+bool isPortalUrl(Uri url) {
+  final pathWithoutParameters = url.path.split(';').first;
+  return url.scheme == 'https' &&
+      url.host == 'melos-s.nagoya-ku.ac.jp' &&
+      pathWithoutParameters.endsWith('/campusportal.do');
+}
+
 /// 校园门户功能导航表
 const List<PortalFunction> portalFunctions = [
   // 学生情報 gk

@@ -12,87 +12,195 @@ class ScheduleParseException implements Exception {
   String toString() => 'ScheduleParseException: $message';
 }
 
+class ParsedCourseSchedule {
+  const ParsedCourseSchedule({required this.term, required this.courses});
+
+  final AcademicTerm term;
+  final List<CourseEntry> courses;
+}
+
 class CourseScheduleParser {
   const CourseScheduleParser();
 
-  List<CourseEntry> parse(String html) {
+  List<CourseEntry> parse(String html) => parseSchedule(html).courses;
+
+  ParsedCourseSchedule parseSchedule(String html) {
     final document = html_parser.parse(html);
-    final schedules = document.querySelectorAll('[data-schedule]');
-    if (schedules.isEmpty) {
+    final table = document.querySelectorAll('table').where(_isScheduleTable);
+    if (table.isEmpty) {
       throw const ScheduleParseException('No supported schedule table found.');
     }
 
+    final term = _selectedTerm(document);
+    if (term == null) {
+      throw const ScheduleParseException(
+        'The selected schedule term could not be determined.',
+      );
+    }
+    final scheduleTable = table.first;
+    final weekdayColumns = _weekdayColumns(scheduleTable);
     final courses = <CourseEntry>[];
-    for (final schedule in schedules) {
-      final scheduleTerm = _term(schedule.attributes['data-term']);
-      for (final row in schedule.querySelectorAll('tr')) {
-        final name = _field(row, 'course');
-        if (row.querySelector('th') != null) continue;
-        final hasCourseField =
-            row.querySelector('[data-field="course"], .course') != null;
-        final hasCoordinates =
-            row.attributes.containsKey('data-weekday') ||
-            row.attributes.containsKey('data-period');
-        if (!hasCourseField && !hasCoordinates) {
-          if (row.text.trim().isNotEmpty) {
-            throw const ScheduleParseException(
-              'Schedule row does not match the supported structure.',
-            );
-          }
-          continue;
-        }
 
-        final weekday = int.tryParse(row.attributes['data-weekday'] ?? '');
-        final period = int.tryParse(row.attributes['data-period'] ?? '');
-        final rowTerm = row.attributes['data-term'];
-        final term = rowTerm == null ? scheduleTerm : _term(rowTerm);
-        final room = _field(row, 'room');
-        if (weekday == null ||
-            weekday < 1 ||
-            weekday > kWeekdays ||
-            period == null ||
-            period < 1 ||
-            period > kPeriods ||
-            term == null ||
-            name.isEmpty ||
-            room.isEmpty) {
+    for (final row in scheduleTable.querySelectorAll('tr')) {
+      final cells = _cells(row);
+      if (cells.isEmpty || _weekdayColumnsForCells(cells) != null) continue;
+
+      final periodIndex = cells.indexWhere(
+        (cell) => cell.localName == 'th' && _periodNumber(cell.text) != null,
+      );
+      if (periodIndex < 0) {
+        final allText = cells.map((cell) => cell.text.trim()).join();
+        if (allText.isNotEmpty) {
           throw const ScheduleParseException(
-            'Schedule row is missing a valid course, term, day, period, or room.',
+            'Schedule row does not match the supported structure.',
           );
         }
+        continue;
+      }
 
-        final teacher = _field(row, 'teacher');
+      final period = _periodNumber(cells[periodIndex].text);
+      if (period == null || period < 1 || period > kPeriods) {
+        throw const ScheduleParseException(
+          'Schedule row has an invalid period.',
+        );
+      }
+      for (final entry in weekdayColumns.entries) {
+        if (entry.key < 0 || entry.key >= cells.length) continue;
+        final cell = cells[entry.key];
+        if (cell.localName != 'td') continue;
+        final lines = _cellLines(cell);
+        if (lines.isEmpty || lines.first == '未登録') continue;
+
+        final courseLines = List<String>.of(lines);
+        if (RegExp(r'^\d{5}$').hasMatch(courseLines.first)) {
+          courseLines.removeAt(0);
+        } else {
+          courseLines[0] = courseLines[0].replaceFirst(
+            RegExp(r'^\d{5}\s*'),
+            '',
+          );
+        }
+        courseLines.removeWhere((line) => line.isEmpty || line == '未登録');
+        if (courseLines.isEmpty) continue;
+
         courses.add(
           CourseEntry(
-            weekday: weekday,
+            weekday: entry.value,
             period: period,
-            name: name,
-            room: room,
-            teacher: teacher.isEmpty ? null : teacher,
+            name: courseLines.first,
+            room: null,
+            teacher: courseLines.length > 1 ? courseLines[1] : null,
             term: term,
           ),
         );
       }
     }
-    return List.unmodifiable(courses);
+
+    return ParsedCourseSchedule(
+      term: term,
+      courses: List.unmodifiable(courses),
+    );
   }
 
-  AcademicTerm? _term(String? value) {
-    switch (value?.trim().toLowerCase()) {
-      case 'first':
-      case '前期':
-        return AcademicTerm.first;
-      case 'second':
-      case '後期':
-        return AcademicTerm.second;
-      default:
-        return null;
+  bool _isScheduleTable(Element table) {
+    final rows = table.querySelectorAll('tr');
+    final hasWeekdays = rows.any(
+      (row) => _weekdayColumnsForCells(_cells(row))?.length == kWeekdays,
+    );
+    final hasPeriodRows = rows.any(
+      (row) => _cells(row).any(
+        (cell) => cell.localName == 'th' && _periodNumber(cell.text) != null,
+      ),
+    );
+    return hasWeekdays && hasPeriodRows;
+  }
+
+  Map<int, int>? _weekdayColumnsForCells(List<Element> cells) {
+    final columns = <int, int>{};
+    for (var index = 0; index < cells.length; index++) {
+      final weekday = _weekdayNumber(cells[index].text);
+      if (weekday != null) columns[index] = weekday;
     }
+    return columns.length == kWeekdays ? columns : null;
   }
 
-  String _field(Element row, String name) {
-    final element = row.querySelector('[data-field="$name"], .$name');
-    final value = element?.text ?? row.attributes['data-$name'] ?? '';
-    return value.replaceAll(RegExp(r'\s+'), ' ').trim();
+  Map<int, int> _weekdayColumns(Element table) {
+    for (final row in table.querySelectorAll('tr')) {
+      final columns = _weekdayColumnsForCells(_cells(row));
+      if (columns != null) return columns;
+    }
+    throw const ScheduleParseException(
+      'Schedule weekday headings are missing.',
+    );
+  }
+
+  List<Element> _cells(Element row) => row.children
+      .where((cell) => cell.localName == 'th' || cell.localName == 'td')
+      .toList();
+
+  int? _weekdayNumber(String value) {
+    final normalized = value.replaceAll(RegExp(r'\s+'), '');
+    if (normalized.isEmpty) return null;
+    return switch (normalized[0]) {
+      '月' => 1,
+      '火' => 2,
+      '水' => 3,
+      '木' => 4,
+      '金' => 5,
+      '土' => 6,
+      _ => null,
+    };
+  }
+
+  int? _periodNumber(String value) {
+    final match = RegExp(r'^\s*([1-5])\s*限').firstMatch(value);
+    return match == null ? null : int.parse(match.group(1)!);
+  }
+
+  AcademicTerm? _selectedTerm(Document document) {
+    final selected = document
+        .querySelectorAll(
+          'input, option, [aria-selected], [aria-pressed], .active, .selected',
+        )
+        .where(
+          (element) =>
+              element.attributes.containsKey('checked') ||
+              element.attributes.containsKey('selected') ||
+              element.attributes['aria-selected'] == 'true' ||
+              element.attributes['aria-pressed'] == 'true' ||
+              element.classes.contains('active') ||
+              element.classes.contains('selected'),
+        );
+    for (final element in selected) {
+      final candidates = <String>[
+        element.text,
+        element.attributes['value'] ?? '',
+        element.parent?.text ?? '',
+      ];
+      final id = element.attributes['id'];
+      if (id != null) {
+        for (final label in document.querySelectorAll('label[for]')) {
+          if (label.attributes['for'] == id) candidates.add(label.text);
+        }
+      }
+      for (final candidate in candidates) {
+        final normalized = candidate.replaceAll(RegExp(r'\s+'), '');
+        if (normalized.contains('前期')) return AcademicTerm.first;
+        if (normalized.contains('後期')) return AcademicTerm.second;
+      }
+    }
+    return null;
+  }
+
+  List<String> _cellLines(Element cell) {
+    final html = cell.innerHtml
+        .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n')
+        .replaceAll(RegExp(r'</(?:div|p|li)\s*>', caseSensitive: false), '\n');
+    final text = html_parser.parseFragment(html).text ?? '';
+    return text
+        .split(RegExp(r'[\r\n]+'))
+        .map((line) => line.replaceAll(RegExp(r'\s+'), ' ').trim())
+        .where((line) => line.isNotEmpty)
+        .toList();
   }
 }

@@ -1,20 +1,28 @@
 <!-- Fictional schedule fixture; no real student or portal data. -->
-<table data-schedule data-term="first">
+<form>
+  <label><input type="radio" name="term" value="前期" checked>前期</label>
+  <label><input type="radio" name="term" value="後期">後期</label>
+</form>
+<table>
+  <thead>
+    <tr>
+      <th>時限</th><th>月</th><th>火</th><th>水</th><th>木</th><th>金</th><th>土</th>
+    </tr>
+  </thead>
   <tbody>
-    <tr data-weekday="1" data-period="1">
-      <td data-field="course">架空地域政策学</td>
-      <td data-field="room">架空教室 101</td>
-      <td data-field="teacher">架空担当教員 A</td>
+    <tr>
+      <th>1限</th>
+      <td>12345<br>架空地域政策学<br>架空担当教員 A</td>
+      <td>未登録</td><td>未登録</td><td>未登録</td><td>未登録</td><td>未登録</td>
     </tr>
-    <tr data-weekday="3" data-period="2">
-      <td data-field="course">架空データ分析演習</td>
-      <td data-field="room">架空教室 303</td>
-      <td data-field="teacher">架空担当教員 C</td>
+    <tr>
+      <th>2限</th>
+      <td>未登録</td><td>未登録</td>
+      <td>23456<br>架空データ分析演習<br>架空担当教員 C</td>
+      <td>未登録</td><td>未登録</td><td>未登録</td>
     </tr>
-    <tr data-weekday="1" data-period="1" data-term="second">
-      <td data-field="course">架空プロジェクト実践</td>
-      <td data-field="room">架空教室 505</td>
-      <td data-field="teacher">架空担当教員 E</td>
-    </tr>
+    <tr><th>3限</th><td>未登録</td><td>未登録</td><td>未登録</td><td>未登録</td><td>未登録</td><td>未登録</td></tr>
+    <tr><th>4限</th><td>未登録</td><td>未登録</td><td>未登録</td><td>未登録</td><td>未登録</td><td>未登録</td></tr>
+    <tr><th>5限</th><td>未登録</td><td>未登録</td><td>未登録</td><td>未登録</td><td>未登録</td><td>未登録</td></tr>
   </tbody>
 </table>

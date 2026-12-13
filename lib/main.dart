@@ -295,6 +295,7 @@ class _MelosAppState extends State<MelosApp> {
   bool _hasCredentials = false;
   String? _credentialsError;
   List<CourseEntry>? _portalCourses;
+  final Map<AcademicTerm, List<CourseEntry>> _scheduleCache = {};
   String? _scheduleError;
   List<PortalNotice>? _notices;
   String? _noticesError;
@@ -306,6 +307,12 @@ class _MelosAppState extends State<MelosApp> {
   void initState() {
     super.initState();
     _portalCourses = widget.initialCourses;
+    for (final term in AcademicTerm.values) {
+      final courses = widget.initialCourses
+          ?.where((course) => course.term == term)
+          .toList();
+      if (courses != null) _scheduleCache[term] = courses;
+    }
     _loadCredentials();
   }
 
@@ -353,14 +360,21 @@ class _MelosAppState extends State<MelosApp> {
   void _readSchedule(String html) {
     final copy = AppCopy.of(_language);
     try {
-      final courses = CourseScheduleParser().parse(html);
+      final schedule = CourseScheduleParser().parseSchedule(html);
+      final updatedCache = Map<AcademicTerm, List<CourseEntry>>.of(
+        _scheduleCache,
+      )..[schedule.term] = schedule.courses;
       setState(() {
-        _portalCourses = courses;
+        _scheduleCache
+          ..clear()
+          ..addAll(updatedCache);
+        _portalCourses = _scheduleCache.values
+            .expand((courses) => courses)
+            .toList();
         _scheduleError = null;
       });
     } on ScheduleParseException {
       setState(() {
-        _portalCourses = const [];
         _scheduleError = copy.scheduleParseFailed;
       });
     }
@@ -407,7 +421,6 @@ class _MelosAppState extends State<MelosApp> {
 
   void _startScheduleRead(AppCopy copy) {
     setState(() {
-      _portalCourses = null;
       _scheduleError = null;
     });
     final function = portalFunctions.firstWhere(
@@ -460,6 +473,7 @@ class _MelosAppState extends State<MelosApp> {
             function.name != '新着掲示'
         ? function
         : null;
+    OverlayEntry? backgroundSessionEntry;
     final page = PortalWebViewPage(
       credentials: widget.credentialStore,
       title: function?.name ?? copy.openPortal,
@@ -478,6 +492,13 @@ class _MelosAppState extends State<MelosApp> {
       closeOnAuthentication: closeOnAuthentication,
       backgroundSession: backgroundSession,
       initialChildTitle: initialChildTitle,
+      onBackgroundSessionFinished: () {
+        if (backgroundSessionEntry?.mounted == true) {
+          backgroundSessionEntry!
+            ..remove()
+            ..dispose();
+        }
+      },
       onAuthenticated: () async {
         if (!mounted) return;
         setState(() {
@@ -489,9 +510,9 @@ class _MelosAppState extends State<MelosApp> {
       initialFunction: function,
     );
     if (backgroundSession) {
-      navigator.push(
-        PageRouteBuilder<void>(opaque: false, pageBuilder: (_, _, _) => page),
-      );
+      final entry = OverlayEntry(builder: (_) => Offstage(child: page));
+      backgroundSessionEntry = entry;
+      navigator.overlay!.insert(entry);
     } else {
       navigator.push(MaterialPageRoute<void>(builder: (_) => page));
     }
@@ -506,6 +527,7 @@ class _MelosAppState extends State<MelosApp> {
     setState(() {
       _hasCredentials = false;
       _selectedTab = 0;
+      _scheduleCache.clear();
       _portalCourses = null;
       _scheduleError = null;
       _notices = null;
@@ -746,7 +768,7 @@ class _HomePage extends StatelessWidget {
                 subtitle: Text(
                   [
                     copy.periodTimes[course.period - 1],
-                    course.room,
+                    if (course.room != null) course.room!,
                     if (course.teacher != null) course.teacher!,
                   ].join('\n'),
                 ),
@@ -785,7 +807,7 @@ class _TimetablePage extends StatefulWidget {
 }
 
 class _TimetablePageState extends State<_TimetablePage> {
-  AcademicTerm _term = AcademicTerm.first;
+  AcademicTerm _term = academicTermForDate(DateTime.now());
 
   @override
   Widget build(BuildContext context) {
@@ -1010,14 +1032,16 @@ class _TimetablePageState extends State<_TimetablePage> {
               ),
             ),
             const SizedBox(height: 4),
-            Text(
-              courses[index].room,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
+            if (courses[index].room case final room?) ...[
+              Text(
+                room,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
               ),
-            ),
+            ],
             if (courses[index].teacher case final teacher?) ...[
               const SizedBox(height: 2),
               Text(
