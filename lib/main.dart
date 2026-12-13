@@ -357,10 +357,10 @@ class _MelosAppState extends State<MelosApp> {
     }
   }
 
-  void _readSchedule(String html) {
+  void _readSchedule(String html, AcademicTerm term) {
     final copy = AppCopy.of(_language);
     try {
-      final schedule = CourseScheduleParser().parseSchedule(html);
+      final schedule = CourseScheduleParser().parseSchedule(html, term: term);
       final updatedCache = Map<AcademicTerm, List<CourseEntry>>.of(
         _scheduleCache,
       )..[schedule.term] = schedule.courses;

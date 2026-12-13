@@ -54,6 +54,19 @@ void main() {
     expect(schedule.courses.single.room, isNull);
   });
 
+  test('uses the supplied term instead of serialized selected state', () {
+    final schedule = parser.parseSchedule(
+      fixture('fictional-week.html'),
+      term: AcademicTerm.second,
+    );
+
+    expect(schedule.term, AcademicTerm.second);
+    expect(
+      schedule.courses.every((course) => course.term == AcademicTerm.second),
+      isTrue,
+    );
+  });
+
   test('rejects unsupported markup without exposing page content', () {
     const fictionalUnsupportedPage = '<div>架空の非対応ページ内容</div>';
     expect(

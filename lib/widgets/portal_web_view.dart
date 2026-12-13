@@ -41,7 +41,7 @@ class PortalWebViewPage extends StatefulWidget {
   final String loginFailedMessage;
   final String silentLoginFailedMessage;
   final String readScheduleLabel;
-  final ValueChanged<String>? onScheduleHtml;
+  final void Function(String html, AcademicTerm term)? onScheduleHtml;
   final Future<void> Function(String html)? onFunctionHtml;
   final Future<void> Function(String html)? onNoticesHtml;
   final PortalCredentials? initialCredentials;
@@ -592,7 +592,7 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
       requireRefresh: didSwitch,
     );
     if (html == null) return;
-    widget.onScheduleHtml?.call(html);
+    widget.onScheduleHtml?.call(html, term);
     if (mounted) Navigator.of(context).pop();
   }
 

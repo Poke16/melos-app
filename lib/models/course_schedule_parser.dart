@@ -24,15 +24,15 @@ class CourseScheduleParser {
 
   List<CourseEntry> parse(String html) => parseSchedule(html).courses;
 
-  ParsedCourseSchedule parseSchedule(String html) {
+  ParsedCourseSchedule parseSchedule(String html, {AcademicTerm? term}) {
     final document = html_parser.parse(html);
     final table = document.querySelectorAll('table').where(_isScheduleTable);
     if (table.isEmpty) {
       throw const ScheduleParseException('No supported schedule table found.');
     }
 
-    final term = _selectedTerm(document);
-    if (term == null) {
+    final resolvedTerm = term ?? _selectedTerm(document);
+    if (resolvedTerm == null) {
       throw const ScheduleParseException(
         'The selected schedule term could not be determined.',
       );
@@ -90,14 +90,14 @@ class CourseScheduleParser {
             name: courseLines.first,
             room: null,
             teacher: courseLines.length > 1 ? courseLines[1] : null,
-            term: term,
+            term: resolvedTerm,
           ),
         );
       }
     }
 
     return ParsedCourseSchedule(
-      term: term,
+      term: resolvedTerm,
       courses: List.unmodifiable(courses),
     );
   }
