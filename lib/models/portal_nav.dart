@@ -44,6 +44,7 @@ const List<PortalFunction> portalFunctions = [
     sectionName: '学生情報',
     name: '学生カルテ',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
   PortalFunction(
     tabId: 'gk',
@@ -58,12 +59,14 @@ const List<PortalFunction> portalFunctions = [
     sectionName: '履修',
     name: '履修登録状況照会',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
   PortalFunction(
     tabId: 'rs',
     sectionName: '履修',
     name: '授業ポートフォリオ',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
   PortalFunction(
     tabId: 'rs',
@@ -76,6 +79,7 @@ const List<PortalFunction> portalFunctions = [
     sectionName: '履修',
     name: '事前登録照会',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
   PortalFunction(
     tabId: 'rs',
@@ -108,12 +112,14 @@ const List<PortalFunction> portalFunctions = [
     sectionName: '履修',
     name: '自己判定',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
   PortalFunction(
     tabId: 'rs',
     sectionName: '履修',
     name: '資格自己判定',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
 
   // 出欠 aa
@@ -122,6 +128,7 @@ const List<PortalFunction> portalFunctions = [
     sectionName: '出欠',
     name: '出欠状況参照',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
 
   // 試験・成績 si
@@ -130,12 +137,14 @@ const List<PortalFunction> portalFunctions = [
     sectionName: '試験・成績',
     name: '期末試験時間割照会',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
   PortalFunction(
     tabId: 'si',
     sectionName: '試験・成績',
     name: '単位修得状況照会',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
 
   // 休補 kh
@@ -150,12 +159,14 @@ const List<PortalFunction> portalFunctions = [
     sectionName: '休補・スケジュール',
     name: '休講補講参照',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
   PortalFunction(
     tabId: 'kh',
     sectionName: '休補・スケジュール',
     name: '施設利用状況参照',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
 
   // シラバス sb
@@ -164,6 +175,7 @@ const List<PortalFunction> portalFunctions = [
     sectionName: 'シラバス',
     name: 'シラバス参照',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
 
   // アンケート en
@@ -180,18 +192,21 @@ const List<PortalFunction> portalFunctions = [
     sectionName: '掲示板',
     name: '新着掲示',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
   PortalFunction(
     tabId: 'kj',
     sectionName: '掲示板',
     name: '掲示板',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
   PortalFunction(
     tabId: 'kj',
     sectionName: '掲示板',
     name: '行事予定',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
 
   // 就職 re
@@ -206,12 +221,14 @@ const List<PortalFunction> portalFunctions = [
     sectionName: '就職',
     name: '企業照会',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
   PortalFunction(
     tabId: 're',
     sectionName: '就職',
     name: '卒業生照会',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
   PortalFunction(
     tabId: 're',
@@ -244,6 +261,7 @@ const List<PortalFunction> portalFunctions = [
     sectionName: '面談予約',
     name: '面談予約参照',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
 
   // お役立ち機能 ot
@@ -258,6 +276,7 @@ const List<PortalFunction> portalFunctions = [
     sectionName: 'お役立ち機能',
     name: 'ダウンロードセンター',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
   PortalFunction(
     tabId: 'ot',
@@ -270,6 +289,7 @@ const List<PortalFunction> portalFunctions = [
     sectionName: 'お役立ち機能',
     name: 'FAQ',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
   PortalFunction(
     tabId: 'ot',

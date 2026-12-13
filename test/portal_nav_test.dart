@@ -35,6 +35,33 @@ void main() {
     });
   });
 
+  test('mapped read-only entries are explicitly native-rendered', () {
+    final readOnly = portalFunctions.where((function) => function.isReadOnly);
+
+    expect(readOnly.map((function) => function.name).toSet(), {
+      '学生カルテ',
+      '履修登録状況照会',
+      '授業ポートフォリオ',
+      '事前登録照会',
+      '自己判定',
+      '資格自己判定',
+      '出欠状況参照',
+      '期末試験時間割照会',
+      '単位修得状況照会',
+      '休講補講参照',
+      '施設利用状況参照',
+      'シラバス参照',
+      '新着掲示',
+      '掲示板',
+      '行事予定',
+      '企業照会',
+      '卒業生照会',
+      '面談予約参照',
+      'ダウンロードセンター',
+      'FAQ',
+    });
+  });
+
   test('直达功能（jsClick）生成 3 步导航', () {
     final fn = findFunction('休講補講参照');
     expect(fn, isNotNull);
