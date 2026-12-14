@@ -11,7 +11,7 @@ MELOS は時間割、休講・補講、お知らせ、履修、レポート、�
 ## 機能一覧
 未ログイン時はログイン画面を表示し、確認済みの資格情報は端末の secure storage にのみ保存します。ログイン画面とマイページには「パスワードを保存する」スイッチがあり、既定でオンです。オフにするとパスワードはメモリ内にのみ保持し、端末には保存しません。アプリに示例课程或通知を埋め込まず、読み取りに失敗した場合はエラーを表示して旧データを破棄します。
 
-### コア 11 機能
+### コア 12 機能
 - 時間割：週の時間割をグリッドで表示する。
 - 休講・補講：当日の休講と補講を一覧で知らせる。
 - 履修登録状況：登録済みの科目と単位数を確認できる。
@@ -23,6 +23,7 @@ MELOS は時間割、休講・補講、お知らせ、履修、レポート、�
 - GPA：GPA の推移を確認できる。
 - お知らせ：大学からのお知らせを一覧で読む。
 - すべて：上記以外の機能への入口を一か所に集める。
+- バス：学校校车（田県神社前駅 ↔ 大学）时刻表与下一班车倒计时。时刻表为官网静态数据，断网也可查看。（数据来源：名古屋経済大学官网 https://www.nagoya-ku.ac.jp/access/schoolbus.php ，ダイヤ改正 2025-09-27）
 
 ### 低頻度の機能
 - マッピング済みの機能は「すべて」タブにまとめます。読み取り専用の入口は対応するセマンティック HTML をネイティブ表示し、書き込み操作は内蔵 MELOS WebView で行います。
@@ -41,7 +42,7 @@ MELOS は時間割、休講・補講、お知らせ、履修、レポート、�
 - 言語ごとの文言は文言表に集約し、画面側に直書きしません。
 
 ## 開発状況とロードマップ
-- 現在：ログイン首屏、端末内 secure storage、ポータルへの直達、ネイティブ読み取り画面を実装しています。認証後の実ポータル DOM は未検証のため、未対応の構造はエラー表示し旧データを消去します。解析仕様と検証制限は [docs/portal-mapping.md](docs/portal-mapping.md) を参照してください。
+- 現在：ログイン首屏、端末内 secure storage、ポータルへの直達、ネイティブ読み取り画面とバス（校车时刻表）页面を実装しています。認証後の実ポータル DOM は未検証のため、未対応の構造はエラー表示し旧データを消去します。解析仕様と検証制限は [docs/portal-mapping.md](docs/portal-mapping.md) を参照してください。
 - 次の段階：許可された真機ログインで実ポータルの読み取り構造を検証し、実データを含めずに対応形式を確認します。
 - CI は Windows、Android、iOS のビルドを検証します。署名や配布は実施しません。
 
@@ -75,7 +76,7 @@ MELOS は時間割、休講・補講、お知らせ、履修、レポート、�
 - 本ソフトウェアは学生による非公式アプリです。校章の著作権は名古屋経済大学に帰属します。
 
 ## 中文简介
-- melos-app 是为名古屋经济大学学生做的非官方 MELOS 门户应用。登录凭据只保存在本机 secure storage；登录页与设置页有「记住密码」开关（默认开启），关闭时密码只留内存、不落盘；不内置虚构课表或通知。只读页面在支持的语义 HTML 结构下原生呈现，写操作只在原门户 WebView 中完成。校徽使用已获授权的官网标志，版权归名古屋经济大学所有。
+- melos-app 是为名古屋经济大学学生做的非官方 MELOS 门户应用。登录凭据只保存在本机 secure storage；登录页与设置页有「记住密码」开关（默认开启），关闭时密码只留内存、不落盘；不内置虚构课表或通知。只读页面在支持的语义 HTML 结构下原生呈现，写操作只在原门户 WebView 中完成。新增「校车」页：田県神社前站 ↔ 大学的校车时刻表与下一班车倒计时，时刻表来自大学官网最新官方数据，断网也可查看。校徽使用已获授权的官网标志，版权归名古屋经济大学所有。
 
 ## Introduction in English
-- melos-app is an unofficial student app for the MELOS portal of Nagoya University of Economics. Credentials are stored only in local secure storage when the Remember password switch is on (it is on by default and shared by the login and settings pages); when it is off, the password is kept in memory only and never written to disk. The app ships no fictional timetable or notices. Supported read-only semantic HTML is rendered natively; unsupported pages show an error and clear stale results. Write operations stay in the embedded portal WebView. The interface supports Japanese, Chinese, and English.
+- melos-app is an unofficial student app for the MELOS portal of Nagoya University of Economics. Credentials are stored only in local secure storage when the Remember password switch is on (it is on by default and shared by the login and settings pages); when it is off, the password is kept in memory only and never written to disk. The app ships no fictional timetable or notices. Supported read-only semantic HTML is rendered natively; unsupported pages show an error and clear stale results. Write operations stay in the embedded portal WebView. The interface supports Japanese, Chinese, and English. A new Bus page shows the school bus timetable (Tagata-jinja-mae Station ↔ University) with a live countdown to the next bus; the timetable is static data transcribed from the university's official site and works offline.
