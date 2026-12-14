@@ -1,8 +1,11 @@
 // SDK 3.50.3 把 flutter/material.dart 标为弃用并建议改用第三方 material_ui；本项目按 2026-12-12 决定继续用 Flutter 原生 UI，不引入第三方 UI 套件，故忽略此条。
 // ignore: deprecated_member_use
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'models/bus_schedule.dart';
 import 'models/course_schedule_parser.dart';
 import 'models/portal_nav.dart';
 import 'models/portal_content_parser.dart';
@@ -61,6 +64,23 @@ class AppCopy {
     required this.viewTimetable,
     required this.noNotices,
     required this.requiredField,
+    required this.bus,
+    required this.busNext,
+    required this.busFromStation,
+    required this.busFromUniversity,
+    required this.busWeekday,
+    required this.busMakeUp,
+    required this.busHoliday,
+    required this.busNoService,
+    required this.busSpecial,
+    required this.busViaGym,
+    required this.busCountdown,
+    required this.busNoBusToday,
+    required this.busNextServiceDay,
+    required this.busSource,
+    required this.busEffectiveDate,
+    required this.busOfflineNote,
+    required this.busSpecialNote,
   });
 
   final List<String> navigation;
@@ -105,10 +125,27 @@ class AppCopy {
   final String viewTimetable;
   final String noNotices;
   final String requiredField;
+  final String bus;
+  final String busNext;
+  final String busFromStation;
+  final String busFromUniversity;
+  final String busWeekday;
+  final String busMakeUp;
+  final String busHoliday;
+  final String busNoService;
+  final String busSpecial;
+  final String busViaGym;
+  final String busCountdown;
+  final String busNoBusToday;
+  final String busNextServiceDay;
+  final String busSource;
+  final String busEffectiveDate;
+  final String busOfflineNote;
+  final String busSpecialNote;
 
   static const AppCopy japanese = AppCopy(
-    navigation: ['ホーム', '時間割', 'お知らせ', 'すべて', 'マイページ'],
-    pageTitles: ['ホーム', '時間割', 'お知らせ', 'すべて', 'マイページ'],
+    navigation: ['ホーム', '時間割', 'バス', 'お知らせ', 'すべて', 'マイページ'],
+    pageTitles: ['ホーム', '時間割', 'バス', 'お知らせ', 'すべて', 'マイページ'],
     todayClasses: '今日の授業',
     unreadNotices: 'お知らせ',
     language: '言語',
@@ -155,11 +192,28 @@ class AppCopy {
     viewTimetable: '時間割を見る',
     noNotices: 'お知らせはありません。',
     requiredField: '入力してください。',
+    bus: 'バス',
+    busNext: '次のバス',
+    busFromStation: '田県神社前駅発',
+    busFromUniversity: '大学発',
+    busWeekday: '平日ダイヤ',
+    busMakeUp: '補講ダイヤ',
+    busHoliday: '休日ダイヤ',
+    busNoService: '運休',
+    busSpecial: '特別ダイヤ',
+    busViaGym: '体育館経由',
+    busCountdown: '発車まで',
+    busNoBusToday: '本日の運行は終了しました',
+    busNextServiceDay: '次の運行日',
+    busSource: '出典：名古屋経済大学公式サイト',
+    busEffectiveDate: 'ダイヤ改正 {date}',
+    busOfflineNote: 'この時刻表は端末内の静的データです。通信しなくても表示できます。',
+    busSpecialNote: '特別ダイヤの日は、公式の時刻表に対応する列がありません。公式カレンダーを確認してください。',
   );
 
   static const AppCopy chinese = AppCopy(
-    navigation: ['首页', '课表', '通知', '全部', '我的'],
-    pageTitles: ['首页', '课表', '通知', '全部', '我的'],
+    navigation: ['首页', '课表', '校车', '通知', '全部', '我的'],
+    pageTitles: ['首页', '课表', '校车', '通知', '全部', '我的'],
     todayClasses: '今日课程',
     unreadNotices: '通知',
     language: '语言',
@@ -206,11 +260,28 @@ class AppCopy {
     viewTimetable: '查看课表',
     noNotices: '没有通知。',
     requiredField: '请填写此项。',
+    bus: '校车',
+    busNext: '下一班车',
+    busFromStation: '田県神社前站出发',
+    busFromUniversity: '大学出发',
+    busWeekday: '平日时刻',
+    busMakeUp: '补讲时刻',
+    busHoliday: '休日时刻',
+    busNoService: '停运',
+    busSpecial: '特别时刻',
+    busViaGym: '经体育馆',
+    busCountdown: '距发车',
+    busNoBusToday: '今日已无班车',
+    busNextServiceDay: '下一个服务日',
+    busSource: '来源：名古屋经济大学官网',
+    busEffectiveDate: '时刻表修订 {date}',
+    busOfflineNote: '本时刻表为本机静态数据，断网也可查看。',
+    busSpecialNote: '特别运行日的时刻表未在官方时刻表中公布，请查看官网运行日历。',
   );
 
   static const AppCopy english = AppCopy(
-    navigation: ['Home', 'Timetable', 'Notices', 'All', 'My Page'],
-    pageTitles: ['Home', 'Timetable', 'Notices', 'All', 'My Page'],
+    navigation: ['Home', 'Timetable', 'Bus', 'Notices', 'All', 'My Page'],
+    pageTitles: ['Home', 'Timetable', 'Bus', 'Notices', 'All', 'My Page'],
     todayClasses: "Today's classes",
     unreadNotices: 'Notices',
     language: 'Language',
@@ -260,6 +331,25 @@ class AppCopy {
     viewTimetable: 'View timetable',
     noNotices: 'There are no notices.',
     requiredField: 'This field is required.',
+    bus: 'Bus',
+    busNext: 'Next bus',
+    busFromStation: 'From Tagata-jinja-mae Sta.',
+    busFromUniversity: 'From University',
+    busWeekday: 'Weekday',
+    busMakeUp: 'Make-up class',
+    busHoliday: 'Holiday',
+    busNoService: 'No service',
+    busSpecial: 'Special',
+    busViaGym: 'Via gym',
+    busCountdown: 'Departs in',
+    busNoBusToday: 'No more buses today',
+    busNextServiceDay: 'Next service day',
+    busSource: 'Source: Nagoya University of Economics official site',
+    busEffectiveDate: 'Timetable revised {date}',
+    busOfflineNote:
+        'This timetable is static data on your device and works offline.',
+    busSpecialNote:
+        'No published timetable column exists for special service days. Check the official calendar.',
   );
 
   static AppCopy of(AppLanguage language) {
@@ -281,8 +371,9 @@ class MelosApp extends StatefulWidget {
     this.sessionCleaner = const WebViewPortalSessionCleaner(),
     @visibleForTesting this.initialCourses,
     @visibleForTesting this.enableStartupSilentLogin = true,
-    @visibleForTesting this.rememberPasswordStore = const RememberPasswordStore(),
-  @visibleForTesting this.now,
+    @visibleForTesting
+    this.rememberPasswordStore = const RememberPasswordStore(),
+    @visibleForTesting this.now,
   });
 
   final CredentialStore credentialStore;
@@ -341,7 +432,9 @@ class _MelosAppState extends State<MelosApp> {
         _credentialsLoaded = true;
         _credentialsError = null;
       });
-      if (saved != null && rememberPassword && widget.enableStartupSilentLogin) {
+      if (saved != null &&
+          rememberPassword &&
+          widget.enableStartupSilentLogin) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && _hasCredentials) {
             _openPortal(
@@ -372,6 +465,7 @@ class _MelosAppState extends State<MelosApp> {
       });
     }
   }
+
   void _readSchedule(String html, AcademicTerm term) {
     final copy = AppCopy.of(_language);
     try {
@@ -630,11 +724,11 @@ class _MelosAppState extends State<MelosApp> {
             )
           : !_hasCredentials
           ? _LoginPage(
-                        copy: copy,
-                        onSubmit: _submitCredentials,
-                        rememberPassword: _rememberPassword,
-                        onRememberPasswordChanged: _setRememberPassword,
-                      )
+              copy: copy,
+              onSubmit: _submitCredentials,
+              rememberPassword: _rememberPassword,
+              onRememberPasswordChanged: _setRememberPassword,
+            )
           : Scaffold(
               appBar: AppBar(
                 leading: Padding(
@@ -645,7 +739,7 @@ class _MelosAppState extends State<MelosApp> {
                   ),
                 ),
                 title: Text(
-                  _selectedTab == 3 && _selectedFunction != null
+                  _selectedTab == 4 && _selectedFunction != null
                       ? _selectedFunction!.name
                       : copy.pageTitles[_selectedTab],
                 ),
@@ -657,7 +751,7 @@ class _MelosAppState extends State<MelosApp> {
                     copy: copy,
                     courses: _portalCourses,
                     notices: _notices,
-                    onShowNotices: () => setState(() => _selectedTab = 2),
+                    onShowNotices: () => setState(() => _selectedTab = 3),
                     onShowTimetable: () => setState(() => _selectedTab = 1),
                     onReadSchedule: () => _startScheduleRead(copy),
                   ),
@@ -666,8 +760,9 @@ class _MelosAppState extends State<MelosApp> {
                     courses: _portalCourses,
                     scheduleError: _scheduleError,
                     onReadSchedule: () => _startScheduleRead(copy),
-            now: widget.now,
+                    now: widget.now,
                   ),
+                  BusPage(copy: copy, now: widget.now),
                   _NoticesPage(
                     copy: copy,
                     notices: _notices,
@@ -720,19 +815,24 @@ class _MelosAppState extends State<MelosApp> {
                     label: copy.navigation[1],
                   ),
                   NavigationDestination(
+                    icon: const Icon(Icons.directions_bus_outlined),
+                    selectedIcon: const Icon(Icons.directions_bus),
+                    label: copy.navigation[2],
+                  ),
+                  NavigationDestination(
                     icon: const Icon(Icons.notifications_outlined),
                     selectedIcon: const Icon(Icons.notifications),
-                    label: copy.navigation[2],
+                    label: copy.navigation[3],
                   ),
                   NavigationDestination(
                     icon: const Icon(Icons.grid_view_outlined),
                     selectedIcon: const Icon(Icons.grid_view),
-                    label: copy.navigation[3],
+                    label: copy.navigation[4],
                   ),
                   NavigationDestination(
                     icon: const Icon(Icons.person_outlined),
                     selectedIcon: const Icon(Icons.person),
-                    label: copy.navigation[4],
+                    label: copy.navigation[5],
                   ),
                 ],
               ),
@@ -1119,6 +1219,224 @@ class _TimetablePageState extends State<_TimetablePage> {
   }
 }
 
+/// バス页面：学校校车（田県神社前駅 ↔ 大学）时刻表 + 下一趟车倒计时。
+///
+/// 时刻表是官网 PDF（2025-09-27 改正）的静态数据，见
+/// [BusSchedule]。倒计时按本机时钟每秒刷新；断网也能显示。
+/// [now] はテスト用に現在時刻を注入するためのもので、
+/// 指定しなければ [DateTime.now] を使う。
+class BusPage extends StatefulWidget {
+  const BusPage({super.key, required this.copy, this.now});
+
+  final AppCopy copy;
+  final DateTime? now;
+
+  @override
+  State<BusPage> createState() => _BusPageState();
+}
+
+class _BusPageState extends State<BusPage> {
+  BusDirection _direction = BusDirection.fromStation;
+  BusDayType _viewType = BusDayType.weekday;
+  Timer? _timer;
+  late DateTime _now;
+
+  @override
+  void initState() {
+    super.initState();
+    _now = widget.now ?? DateTime.now();
+    final todayType = BusSchedule.dayTypeFor(_now);
+    _viewType = switch (todayType) {
+      BusDayType.weekday ||
+      BusDayType.makeUp ||
+      BusDayType.holiday => todayType,
+      _ => BusDayType.weekday,
+    };
+    if (widget.now == null) {
+      _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!mounted) return;
+        setState(() => _now = DateTime.now());
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  String _dayTypeLabel(BusDayType type) => switch (type) {
+    BusDayType.weekday => widget.copy.busWeekday,
+    BusDayType.makeUp => widget.copy.busMakeUp,
+    BusDayType.holiday => widget.copy.busHoliday,
+    BusDayType.noService => widget.copy.busNoService,
+    BusDayType.special => widget.copy.busSpecial,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final copy = widget.copy;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final today = DateTime(_now.year, _now.month, _now.day);
+    final todayType = BusSchedule.dayTypeFor(today);
+    final next = BusSchedule.nextDeparture(_now, _direction);
+    final viewingToday = _viewType == todayType;
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        SegmentedButton<BusDirection>(
+          segments: [
+            ButtonSegment(
+              value: BusDirection.fromStation,
+              label: Text(copy.busFromStation),
+              icon: const Icon(Icons.train_outlined),
+            ),
+            ButtonSegment(
+              value: BusDirection.fromUniversity,
+              label: Text(copy.busFromUniversity),
+              icon: const Icon(Icons.school_outlined),
+            ),
+          ],
+          selected: {_direction},
+          onSelectionChanged: (selected) =>
+              setState(() => _direction = selected.first),
+        ),
+        const SizedBox(height: 16),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(copy.busNext, style: theme.textTheme.titleMedium),
+                const SizedBox(height: 8),
+                if (todayType == BusDayType.noService)
+                  Text('${_dayTypeLabel(todayType)}：${copy.busNoBusToday}'),
+                if (todayType == BusDayType.special) Text(copy.busSpecialNote),
+                if (next == null)
+                  Text(copy.busNoBusToday)
+                else ...[
+                  Text(
+                    next.hhmm,
+                    style: theme.textTheme.displaySmall?.copyWith(
+                      color: scheme.primary,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  Text(
+                    '${_dayTypeLabel(next.dayType)} · ${_dateLabel(next.date)}${next.viaGym ? ' · ${copy.busViaGym}' : ''}',
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    '${copy.busCountdown} ${BusSchedule.formatCountdown(BusSchedule.countdownTo(_now, next))}',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final type in [
+              BusDayType.weekday,
+              BusDayType.makeUp,
+              BusDayType.holiday,
+            ])
+              ChoiceChip(
+                label: Text(_dayTypeLabel(type)),
+                selected: _viewType == type,
+                onSelected: (_) => setState(() => _viewType = type),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Card(
+          child: Column(
+            children: [
+              for (final departure in BusSchedule.departuresFor(
+                _viewType,
+                _direction,
+                today,
+              ))
+                _DepartureRow(
+                  departure: departure,
+                  isNext: next == departure,
+                  isPast: viewingToday && !departure.time.isAfter(_now),
+                  nextLabel: copy.busNext,
+                  viaGymLabel: copy.busViaGym,
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        Text(
+          '${copy.busSource} · ${copy.busEffectiveDate.replaceAll('{date}', BusSchedule.effectiveDate)}',
+          style: theme.textTheme.bodySmall,
+        ),
+        Text(
+          '${BusSchedule.sourcePageUrl}（${BusSchedule.calendarPeriod}）',
+          style: theme.textTheme.bodySmall,
+        ),
+        Text(copy.busOfflineNote, style: theme.textTheme.bodySmall),
+      ],
+    );
+  }
+
+  String _dateLabel(DateTime date) {
+    final weekday = widget.copy.weekdays[date.weekday];
+    return '${date.month}/${date.day}（$weekday）';
+  }
+}
+
+class _DepartureRow extends StatelessWidget {
+  const _DepartureRow({
+    required this.departure,
+    required this.isNext,
+    required this.isPast,
+    required this.nextLabel,
+    required this.viaGymLabel,
+  });
+
+  final BusDeparture departure;
+  final bool isNext;
+  final bool isPast;
+  final String nextLabel;
+  final String viaGymLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final row = ListTile(
+      title: Text(
+        departure.hhmm,
+        style: TextStyle(
+          fontWeight: isNext ? FontWeight.bold : FontWeight.normal,
+          color: isNext ? scheme.primary : null,
+        ),
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (departure.viaGym) Text(viaGymLabel),
+          if (isNext) ...[
+            const SizedBox(width: 8),
+            Chip(label: Text(nextLabel)),
+          ],
+        ],
+      ),
+    );
+    if (!isPast) return row;
+    return Opacity(opacity: 0.45, child: row);
+  }
+}
+
 class _NoticesPage extends StatelessWidget {
   const _NoticesPage({
     required this.copy,
@@ -1271,7 +1589,12 @@ class _PortalContentPage extends StatelessWidget {
 }
 
 class _LoginPage extends StatefulWidget {
-  const _LoginPage({required this.copy, required this.onSubmit, required this.rememberPassword, required this.onRememberPasswordChanged});
+  const _LoginPage({
+    required this.copy,
+    required this.onSubmit,
+    required this.rememberPassword,
+    required this.onRememberPasswordChanged,
+  });
 
   final AppCopy copy;
   final bool rememberPassword;

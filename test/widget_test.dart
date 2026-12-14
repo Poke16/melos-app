@@ -213,6 +213,23 @@ void main() {
     expect(await credentialStore.read(), isNull);
     expect(find.text('\u81ea\u52d5\u30ed\u30b0\u30a4\u30f3\u306b\u5931\u6557\u3057\u305f\u305f\u3081\u3001\u518d\u8a66\u884c\u3092\u505c\u6b62\u3057\u307e\u3057\u305f\u3002\u30dd\u30fc\u30bf\u30eb\u3067\u624b\u52d5\u30ed\u30b0\u30a4\u30f3\u3057\u3066\u304f\u3060\u3055\u3044\u3002'), findsNothing);
   });
+  testWidgets('bus page is reachable from the navigation bar', (tester) async {
+    await tester.pumpWidget(
+      MelosApp(
+        credentialStore: MemoryCredentialStore.withSavedCredentials(),
+        rememberPasswordStore:
+            RememberPasswordStore(MemorySecureValueStore()),
+        enableStartupSilentLogin: false,
+        now: DateTime(2026, 12, 14, 8, 0),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('バス').last);
+    await tester.pumpAndSettle();
+    expect(find.text('次のバス'), findsWidgets);
+    expect(find.text('08:27'), findsWidgets);
+  });
+
 }
 
 class MemoryCredentialStore implements CredentialStore {
