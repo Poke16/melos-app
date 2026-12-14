@@ -39,13 +39,14 @@ class TodayCourseItem {
 /// 1–5 限对应的时间表（小时, 分钟）。
 /// 与学校官方时间带一致：1限 09:30–11:00、2限 11:10–12:40、
 /// 3限 13:20–14:50、4限 15:00–16:30、5限 16:40–18:10。
-const Map<int, ({int startH, int startM, int endH, int endM})> _periodSchedule = {
-  1: (startH: 9, startM: 30, endH: 11, endM: 0),
-  2: (startH: 11, startM: 10, endH: 12, endM: 40),
-  3: (startH: 13, startM: 20, endH: 14, endM: 50),
-  4: (startH: 15, startM: 0, endH: 16, endM: 30),
-  5: (startH: 16, startM: 40, endH: 18, endM: 10),
-};
+const Map<int, ({int startH, int startM, int endH, int endM})> _periodSchedule =
+    {
+      1: (startH: 9, startM: 30, endH: 11, endM: 0),
+      2: (startH: 11, startM: 10, endH: 12, endM: 40),
+      3: (startH: 13, startM: 20, endH: 14, endM: 50),
+      4: (startH: 15, startM: 0, endH: 16, endM: 30),
+      5: (startH: 16, startM: 40, endH: 18, endM: 10),
+    };
 
 /// 筛选今日课程，按 period 升序、同 period 按课程名排序，并计算状态。
 ///
@@ -62,33 +63,49 @@ List<TodayCourseItem> todayCourses(List<CourseEntry> entries, DateTime now) {
   for (final e in entries) {
     if (e.weekday < 1 || e.weekday > 7) {
       throw ArgumentError.value(
-          e.weekday, 'weekday', '必须在 1–7 之间（课程：${e.name}）');
+        e.weekday,
+        'weekday',
+        '必须在 1–7 之间（课程：${e.name}）',
+      );
     }
     if (e.period < 1 || e.period > 5) {
-      throw ArgumentError.value(
-          e.period, 'period', '必须在 1–5 之间（课程：${e.name}）');
+      throw ArgumentError.value(e.period, 'period', '必须在 1–5 之间（课程：${e.name}）');
     }
   }
 
   // 归一化到分钟精度，防毫秒抖动。
-  final normalized =
-      DateTime(now.year, now.month, now.day, now.hour, now.minute);
+  final normalized = DateTime(
+    now.year,
+    now.month,
+    now.day,
+    now.hour,
+    now.minute,
+  );
 
-  final filtered = entries
-      .where((e) => e.weekday == normalized.weekday)
-      .toList()
-    ..sort((a, b) {
-      final byPeriod = a.period.compareTo(b.period);
-      if (byPeriod != 0) return byPeriod;
-      return a.name.compareTo(b.name);
-    });
+  final filtered =
+      entries.where((e) => e.weekday == normalized.weekday).toList()
+        ..sort((a, b) {
+          final byPeriod = a.period.compareTo(b.period);
+          if (byPeriod != 0) return byPeriod;
+          return a.name.compareTo(b.name);
+        });
 
   final result = filtered.map((entry) {
     final slot = _periodSchedule[entry.period]!;
-    final start = DateTime(normalized.year, normalized.month, normalized.day,
-        slot.startH, slot.startM);
-    final end = DateTime(normalized.year, normalized.month, normalized.day,
-        slot.endH, slot.endM);
+    final start = DateTime(
+      normalized.year,
+      normalized.month,
+      normalized.day,
+      slot.startH,
+      slot.startM,
+    );
+    final end = DateTime(
+      normalized.year,
+      normalized.month,
+      normalized.day,
+      slot.endH,
+      slot.endM,
+    );
 
     // [start, end)：上课时刻含，下课时刻不含。
     final CourseStatus status;
@@ -112,8 +129,16 @@ List<TodayCourseItem> todayCourses(List<CourseEntry> entries, DateTime now) {
 }
 
 /// 返回今天下一节未开始的课程（没有则返回 null，不跨天）。
-TodayCourseItem? nextCourse(List<CourseEntry> entries, DateTime now) {
-  final list = todayCourses(entries, now);
+TodayCourseItem? nextCourse(
+  List<CourseEntry> entries,
+  DateTime now, {
+  Set<int>? cancelledPeriods,
+}) {
+  final cancelled = cancelledPeriods ?? const <int>{};
+  final remaining = entries
+      .where((entry) => !cancelled.contains(entry.period))
+      .toList();
+  final list = todayCourses(remaining, now);
   for (final item in list) {
     if (item.status == CourseStatus.upcoming) {
       return item;
