@@ -59,6 +59,7 @@ MELOS は時間割、休講・補講、お知らせ、履修、レポート、�
 - CI はこの値をそのまま使い、`--build-name` / `--build-number` で別の番号を指定しません。Release 公開と Pages 更新は CI から行わず、監査後に手動で行います。
 
 ### ビルド修正履歴
+- 2026-12-15：ポータルログインの送信処理を修正しました。実測したログインページの `<button type="submit">ログイン</button>`（name・id なし）をクリックする方式に変更し、hidden の `_flowExecutionKey` がページ側で設定されるまで約 10 秒待ってから、ネイティブの value setter で userName/password を設定して input/change イベントを送ります。手動ログインと headless のサイレントログインの同時実行を排他制御し、直近のログイン失敗理由をログインページに小さく表示します。バージョンを 1.4.1+7 に上げました。
 - 2026-12-13：iOS の CocoaPods trunk CDN source と最低対応 iOS 15.0 を明示しました。Platform builds workflow では Windows、Android APK、iOS 未署名アプリを Actions artifacts として 7 日間保存します。
 - 2026-12-13：iOS CI で trunk specs が古く `OrderedSet (~> 6.0.3)` を解決できなかったため、ビルド前の処理を `pod install --repo-update` に変更し、修正後の Platform builds で Windows、Android APK、iOS 未署名アプリを再生成します。
 

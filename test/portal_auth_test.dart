@@ -166,10 +166,7 @@ void main() {
   });
 
   group('persistCredentialsForLogin', () {
-    const credentials = PortalCredentials(
-      username: 's123',
-      password: 'secret',
-    );
+    const credentials = PortalCredentials(username: 's123', password: 'secret');
 
     test('writes credentials when remember is on', () async {
       final store = SecureCredentialStore(storage: FakeSecureValueStore());
@@ -184,29 +181,97 @@ void main() {
       expect(saved?.password, credentials.password);
     });
 
-    test('removes previously stored credentials when remember is off', () async {
-      final store = SecureCredentialStore(storage: FakeSecureValueStore());
-      await store.write(credentials);
-      await persistCredentialsForLogin(
-        store: store,
-        credentials: const PortalCredentials(
-          username: 's123',
-          password: 'new-secret',
-        ),
-        rememberPassword: false,
-      );
-      expect(await store.read(), isNull);
-    });
+    test(
+      'removes previously stored credentials when remember is off',
+      () async {
+        final store = SecureCredentialStore(storage: FakeSecureValueStore());
+        await store.write(credentials);
+        await persistCredentialsForLogin(
+          store: store,
+          credentials: const PortalCredentials(
+            username: 's123',
+            password: 'new-secret',
+          ),
+          rememberPassword: false,
+        );
+        expect(await store.read(), isNull);
+      },
+    );
 
-    test('keeps storage empty when remember is off and nothing was stored',
-        () async {
-      final store = SecureCredentialStore(storage: FakeSecureValueStore());
-      await persistCredentialsForLogin(
-        store: store,
-        credentials: credentials,
-        rememberPassword: false,
-      );
-      expect(await store.read(), isNull);
+    test(
+      'keeps storage empty when remember is off and nothing was stored',
+      () async {
+        final store = SecureCredentialStore(storage: FakeSecureValueStore());
+        await persistCredentialsForLogin(
+          store: store,
+          credentials: credentials,
+          rememberPassword: false,
+        );
+        expect(await store.read(), isNull);
+      },
+    );
+  });
+  group('portalLoginSubmitFunctionBody', () {
+    test(
+      'clicks the real button submitter and never assumes input[name=login]',
+      () {
+        expect(
+          portalLoginSubmitFunctionBody,
+          contains('button[type="submit"]'),
+        );
+        expect(portalLoginSubmitFunctionBody, contains('[type="submit"]'));
+        expect(portalLoginSubmitFunctionBody, contains('form.requestSubmit()'));
+        expect(
+          portalLoginSubmitFunctionBody,
+          isNot(contains('input[type="submit"][name="login"]')),
+        );
+      },
+    );
+
+    test(
+      'waits for the flow execution key and fills fields like a real user',
+      () {
+        expect(
+          portalLoginSubmitFunctionBody,
+          contains('input[name="_flowExecutionKey"]'),
+        );
+        expect(portalLoginSubmitFunctionBody, contains('Date.now() + 10000'));
+        expect(
+          portalLoginSubmitFunctionBody,
+          contains("HTMLInputElement.prototype, 'value'"),
+        );
+        expect(portalLoginSubmitFunctionBody, contains("new Event('input'"));
+        expect(portalLoginSubmitFunctionBody, contains("new Event('change'"));
+        expect(
+          portalLoginSubmitFunctionBody,
+          contains('wf_PTW0000011_20120827233559-form'),
+        );
+      },
+    );
+
+    test('does not hand-build a POST request', () {
+      expect(portalLoginSubmitFunctionBody, isNot(contains('fetch(')));
+      expect(portalLoginSubmitFunctionBody, isNot(contains('XMLHttpRequest')));
+    });
+  });
+
+  group('PortalLoginMutex', () {
+    test('second acquire fails while the first holder keeps the lock', () {
+      expect(PortalLoginMutex.isLocked, isFalse);
+      expect(PortalLoginMutex.tryAcquire(), isTrue);
+      try {
+        expect(PortalLoginMutex.isLocked, isTrue);
+        expect(PortalLoginMutex.tryAcquire(), isFalse);
+      } finally {
+        PortalLoginMutex.release();
+      }
+      expect(PortalLoginMutex.isLocked, isFalse);
+      try {
+        expect(PortalLoginMutex.tryAcquire(), isTrue);
+      } finally {
+        PortalLoginMutex.release();
+      }
+      expect(PortalLoginMutex.isLocked, isFalse);
     });
   });
 }
