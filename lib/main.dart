@@ -12,6 +12,10 @@ import 'models/portal_nav.dart';
 import 'models/portal_content_parser.dart';
 import 'models/week_grid.dart';
 import 'models/today_courses.dart';
+import 'models/kyuko_hoko.dart';
+import 'models/schedule_change.dart';
+import 'services/change_alert_notifier.dart';
+import 'services/change_store.dart';
 import 'services/portal_auth.dart';
 import 'widgets/portal_web_view.dart';
 
@@ -66,6 +70,15 @@ class AppCopy {
     required this.noticesParseFailed,
     required this.portalContentParseFailed,
     required this.staleDataNotice,
+    required this.changeAlertTitle,
+    required this.changeCancelled,
+    required this.changeMakeup,
+    required this.changeRoomChanged,
+    required this.changeRoomDetail,
+    required this.changeDataTime,
+    required this.changeUnconfirmed,
+    required this.changeUnconfirmedDetail,
+    required this.changeDismiss,
     required this.portalContentEmpty,
     required this.back,
     required this.viewTimetable,
@@ -132,6 +145,15 @@ class AppCopy {
   final String noticesParseFailed;
   final String portalContentParseFailed;
   final String staleDataNotice;
+  final String changeAlertTitle;
+  final String changeCancelled;
+  final String changeMakeup;
+  final String changeRoomChanged;
+  final String changeRoomDetail;
+  final String changeDataTime;
+  final String changeUnconfirmed;
+  final String changeUnconfirmedDetail;
+  final String changeDismiss;
   final String portalContentEmpty;
   final String back;
   final String viewTimetable;
@@ -204,6 +226,15 @@ class AppCopy {
     noticesParseFailed: 'お知らせを読み取れませんでした。',
     portalContentParseFailed: 'ページを読み取れませんでした。',
     staleDataNotice: 'これは{time}のデータです。更新に失敗しました。',
+    changeAlertTitle: '変更のお知らせ',
+    changeCancelled: '休講になりました',
+    changeMakeup: '補講があります',
+    changeRoomChanged: '教室が変更されました',
+    changeRoomDetail: '教室：{before} → {after}',
+    changeDataTime: 'データ更新：{time}',
+    changeUnconfirmed: '今回の更新を確認できませんでした',
+    changeUnconfirmedDetail: '休講・補講や教室の変更があるか確認できていません。',
+    changeDismiss: '確認した',
     portalContentEmpty: '表示できるポータル情報はありません。',
     back: '戻る',
     viewTimetable: '時間割を見る',
@@ -277,6 +308,15 @@ class AppCopy {
     noticesParseFailed: '无法读取通知。',
     portalContentParseFailed: '无法读取门户页面。',
     staleDataNotice: '这是 {time} 的数据，刷新失败。',
+    changeAlertTitle: '变动提醒',
+    changeCancelled: '已休讲',
+    changeMakeup: '新增补讲',
+    changeRoomChanged: '教室已变更',
+    changeRoomDetail: '教室：{before} → {after}',
+    changeDataTime: '数据更新于 {time}',
+    changeUnconfirmed: '本次更新未能确认',
+    changeUnconfirmedDetail: '无法确认是否有休讲、补讲或教室变更。',
+    changeDismiss: '知道了',
     portalContentEmpty: '没有可显示的门户信息。',
     back: '返回',
     viewTimetable: '查看课表',
@@ -352,6 +392,15 @@ class AppCopy {
     noticesParseFailed: 'Could not read notices.',
     portalContentParseFailed: 'Could not read the portal page.',
     staleDataNotice: 'This is data from {time}. Refresh failed.',
+    changeAlertTitle: 'Schedule changes',
+    changeCancelled: 'Cancelled',
+    changeMakeup: 'Make-up class added',
+    changeRoomChanged: 'Room changed',
+    changeRoomDetail: 'Room: {before} → {after}',
+    changeDataTime: 'Data updated {time}',
+    changeUnconfirmed: 'Could not confirm the latest update',
+    changeUnconfirmedDetail: 'We could not confirm whether there are cancellations, make-up classes, or room changes.',
+    changeDismiss: 'Got it',
     portalContentEmpty: 'No portal information to display.',
     back: 'Back',
     viewTimetable: 'View timetable',
@@ -391,6 +440,28 @@ class AppCopy {
 }
 
 /// 古いデータであることを示すバナー用の時刻表示（M/d HH:mm）。
+/// 変更カードの日付表示（M/d）。年は出さない（直近の変更が対象のため）。
+String formatChangeDate(DateTime date) {
+  return '${date.month}/${date.day}';
+}
+
+/// 変更の種類の表示文言（文言表から）。
+String changeKindLabel(ScheduleChangeKind kind, AppCopy copy) {
+  switch (kind) {
+    case ScheduleChangeKind.cancelled:
+      return copy.changeCancelled;
+    case ScheduleChangeKind.makeup:
+      return copy.changeMakeup;
+    case ScheduleChangeKind.roomChanged:
+      return copy.changeRoomChanged;
+  }
+}
+
+/// 同じ日かどうかを判定する（時刻は無視する）。
+bool _isSameDay(DateTime a, DateTime b) {
+  return a.year == b.year && a.month == b.month && a.day == b.day;
+}
+
 String formatStaleTime(DateTime time) {
   final hour = time.hour.toString().padLeft(2, '0');
   final minute = time.minute.toString().padLeft(2, '0');
@@ -432,6 +503,11 @@ class MelosApp extends StatefulWidget {
     @visibleForTesting this.initialScheduleError,
     @visibleForTesting this.initialSelectedFunction,
     @visibleForTesting this.initialCancelledPeriods,
+    @visibleForTesting this.initialPendingChanges,
+    @visibleForTesting this.initialChangeCheckAt,
+    @visibleForTesting this.initialChangeCheckComplete,
+    @visibleForTesting this.initialChangeStore,
+    @visibleForTesting this.initialChangeNotifier,
   });
 
   final CredentialStore credentialStore;
@@ -447,6 +523,11 @@ class MelosApp extends StatefulWidget {
   final String? initialScheduleError;
   final PortalFunction? initialSelectedFunction;
   final Set<int>? initialCancelledPeriods;
+  final List<ScheduleChange>? initialPendingChanges;
+  final DateTime? initialChangeCheckAt;
+  final bool? initialChangeCheckComplete;
+  final ChangeStore? initialChangeStore;
+  final ChangeAlertNotifier? initialChangeNotifier;
 
   @override
   State<MelosApp> createState() => _MelosAppState();
@@ -471,6 +552,16 @@ class _MelosAppState extends State<MelosApp> {
   String? _functionError;
   // 当日休讲的节次。休讲数据的来源下一轮接入，在此之前为空。
   Set<int> _cancelledPeriods = {};
+  PageCache<ScheduleSnapshot>? _changeBaseline;
+  Set<String> _changeNotifiedIds = <String>{};
+  List<ScheduleChange> _pendingChanges = <ScheduleChange>[];
+  DateTime? _lastChangeCheckAt;
+  bool _lastChangeCheckComplete = true;
+  bool _changeStoreReady = false;
+  late final ChangeStore _changeStore;
+  List<KyukoEntry> _latestKyuko = <KyukoEntry>[];
+  bool _latestKyukoComplete = true;
+  late final ChangeAlertNotifier _changeNotifier;
 
   DateTime get _now => widget.now ?? DateTime.now();
 
@@ -500,6 +591,19 @@ class _MelosAppState extends State<MelosApp> {
     _scheduleError = widget.initialScheduleError;
     _selectedFunction = widget.initialSelectedFunction;
     _cancelledPeriods = {...?widget.initialCancelledPeriods};
+    _changeStore =
+        widget.initialChangeStore ?? SharedPreferencesChangeStore();
+    _changeNotifier =
+        widget.initialChangeNotifier ?? LocalChangeAlertNotifier();
+    if (widget.initialPendingChanges != null) {
+      _pendingChanges =
+          List<ScheduleChange>.from(widget.initialPendingChanges!);
+    }
+    _lastChangeCheckAt = widget.initialChangeCheckAt;
+    if (widget.initialChangeCheckComplete != null) {
+      _lastChangeCheckComplete = widget.initialChangeCheckComplete!;
+    }
+    unawaited(_hydrateChangeStore());
     _loadCredentials();
   }
 
@@ -551,6 +655,140 @@ class _MelosAppState extends State<MelosApp> {
     }
   }
 
+  /// 変更ストアを水合する（基線・通知済み ID・未確認の変更を読み込む）。
+  ///
+  /// 水合が終わるまで差分チェックは走らない。読み込みに失敗しても
+  /// 例外を投げず、差分チェックは次回の更新から始める。
+  Future<void> _hydrateChangeStore() async {
+    try {
+      final baselineJson = await _changeStore.readBaseline();
+      final restored = baselineJson == null
+          ? null
+          : PageCache.tryDecode(
+              baselineJson,
+              (raw) => ScheduleSnapshot.fromJson(raw),
+            );
+      final notifiedIds = await _changeStore.readNotifiedIds();
+      final pendingJson = await _changeStore.readPendingChanges();
+      final pending = pendingJson
+          .map((item) => ScheduleChange.tryFromJson(item))
+          .whereType<ScheduleChange>()
+          .toList();
+      if (!mounted) return;
+      setState(() {
+        _changeBaseline = restored;
+        _changeNotifiedIds = notifiedIds;
+        if (widget.initialPendingChanges == null) {
+          _pendingChanges = pending;
+        }
+        _changeStoreReady = true;
+        // 基線の当日休講を、第四輪の接入点へ補種する。
+        final now = _now;
+        final snapshot = restored?.data;
+        if (snapshot != null && snapshot.term == academicTermForDate(now)) {
+          for (final entry in snapshot.kyuko) {
+            if (entry.kind == KyukoKind.cancelled &&
+                _isSameDay(entry.date, now)) {
+              _cancelledPeriods.add(entry.period);
+            }
+          }
+        }
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _changeStoreReady = true;
+      });
+    }
+  }
+
+  /// 最新の休講・補講情報と課程を基線と比べ、変更を検出する。
+  ///
+  /// 水合が終わる前・課程がまだ一度も読めていない場合は何もしない。
+  /// 取得・解析が不完全な場合は差分を取らず、基線も更新しない。
+  Future<void> _runChangeCheck() async {
+    if (!_changeStoreReady) return;
+    final courses = _portalCourses;
+    if (courses == null) return;
+    if (!mounted) return;
+    final now = _now;
+    final result = diffScheduleChanges(
+      baseline: _changeBaseline,
+      latestKyuko: _latestKyuko,
+      latestCourses: courses,
+      now: now,
+      kyukoComplete: _latestKyukoComplete,
+      coursesComplete: _scheduleError == null,
+      alreadyNotifiedIds: _changeNotifiedIds,
+    );
+    final fresh = result.changes;
+    final newBaseline = result.newBaseline;
+    final newBaselineCache = newBaseline == null
+        ? null
+        : PageCache.now(newBaseline, fetchedAt: now);
+    if (result.isIncomplete) {
+      setState(() {
+        _lastChangeCheckAt = now;
+        _lastChangeCheckComplete = false;
+      });
+      return;
+    }
+    setState(() {
+      if (fresh.isNotEmpty) {
+        _pendingChanges = [..._pendingChanges, ...fresh];
+        _changeNotifiedIds = {
+          ..._changeNotifiedIds,
+          ...fresh.map((change) => change.id),
+        };
+        for (final change in fresh) {
+          if (change.kind == ScheduleChangeKind.cancelled &&
+              _isSameDay(change.date, now)) {
+            _cancelledPeriods.add(change.period);
+          }
+        }
+      }
+      if (newBaselineCache != null) {
+        _changeBaseline = newBaselineCache;
+      }
+      _lastChangeCheckAt = now;
+      _lastChangeCheckComplete = true;
+    });
+    if (fresh.isNotEmpty) {
+      final copy = AppCopy.of(_language);
+      for (final change in fresh) {
+        final title =
+            '${change.courseName} — ${changeKindLabel(change.kind, copy)}';
+        final date = formatChangeDate(change.date);
+        final period =
+            copy.periodLabel.replaceFirst('{n}', '${change.period}');
+        var body = '$date $period';
+        if (change.kind == ScheduleChangeKind.roomChanged) {
+          final detail = copy.changeRoomDetail
+              .replaceFirst('{before}', change.roomBefore ?? '')
+              .replaceFirst('{after}', change.roomAfter ?? '');
+          body = '$body $detail';
+        }
+        unawaited(_changeNotifier.notifyChange(change, title, body));
+      }
+    }
+    try {
+      if (newBaselineCache != null) {
+        await _changeStore.writeBaseline(
+          newBaselineCache.toJson((value) => value.toJson()),
+        );
+      }
+      if (fresh.isNotEmpty) {
+        await _changeStore.writeNotifiedIds(_changeNotifiedIds);
+        await _changeStore.writePendingChanges(
+          _pendingChanges.map((change) => change.toJson()).toList(),
+        );
+      }
+    } catch (_) {
+      // 永続化の失敗は無視する。
+    }
+  }
+
+
   void _readSchedule(String html, AcademicTerm term) {
     final copy = AppCopy.of(_language);
     try {
@@ -567,10 +805,12 @@ class _MelosAppState extends State<MelosApp> {
             .toList();
         _scheduleError = null;
       });
+    unawaited(_runChangeCheck());
     } on ScheduleParseException {
       setState(() {
         _scheduleError = copy.scheduleParseFailed;
       });
+    unawaited(_runChangeCheck());
     }
   }
 
@@ -586,12 +826,24 @@ class _MelosAppState extends State<MelosApp> {
         _functionCache = PageCache.now(content, fetchedAt: _now);
         _functionError = null;
       });
+    if (function.name == '休講補講参照') {
+      final kyuko = parseKyukoHoko(html, now: _now);
+      _latestKyuko = kyuko.entries;
+      _latestKyukoComplete = kyuko.isComplete;
+      await _runChangeCheck();
+    }
     } on PortalContentParseException {
       if (!mounted) return;
       setState(() {
         _selectedFunction = function;
         _functionError = AppCopy.of(_language).portalContentParseFailed;
       });
+    if (function.name == '休講補講参照') {
+      final kyuko = parseKyukoHoko(html, now: _now);
+      _latestKyuko = kyuko.entries;
+      _latestKyukoComplete = kyuko.isComplete;
+      await _runChangeCheck();
+    }
     }
   }
 
@@ -738,7 +990,20 @@ class _MelosAppState extends State<MelosApp> {
       _selectedFunction = null;
       _functionCache = null;
       _functionError = null;
+      _changeBaseline = null;
+      _changeNotifiedIds = <String>{};
+      _pendingChanges = <ScheduleChange>[];
+      _lastChangeCheckAt = null;
+      _lastChangeCheckComplete = true;
+      _latestKyuko = <KyukoEntry>[];
+      _latestKyukoComplete = true;
+      _cancelledPeriods = <int>{};
     });
+    try {
+      await _changeStore.clear();
+    } catch (_) {
+      // 変更ストアの消去失敗は無視する。
+    }
   }
 
   Future<void> _submitCredentials(PortalCredentials credentials) async {
@@ -834,6 +1099,23 @@ class _MelosAppState extends State<MelosApp> {
                     courses: _portalCourses,
                     now: widget.now,
                     cancelledPeriods: _cancelledPeriods,
+    pendingChanges: _pendingChanges,
+    changeCheckAt: _lastChangeCheckAt,
+    changeCheckComplete: _lastChangeCheckComplete,
+    onDismissChange: (change) async {
+      final remaining =
+          _pendingChanges.where((c) => c.id != change.id).toList();
+      setState(() {
+        _pendingChanges = remaining;
+      });
+      try {
+        await _changeStore.writePendingChanges(
+          remaining.map((c) => c.toJson()).toList(),
+        );
+      } catch (_) {
+        // 永続化の失敗は無視する（表示上は既に閉じた）。
+      }
+    },
                     notices: _noticesCache?.data,
                     onShowNotices: () => setState(() => _selectedTab = 3),
                     onShowTimetable: () => setState(() => _selectedTab = 1),
@@ -934,6 +1216,137 @@ class _MelosAppState extends State<MelosApp> {
 /// 首页「下一节课」卡片：显示下一节课的时间、科目、老师。
 /// 教室只在解析出可靠值时才显示（课表网格不含教室信息时为 null，不显示）。
 /// 没有下一节课时显示明确的空状态文案（今天已无课 / 今天没有课）。
+/// 変更の提示カード（ホームの最上部）。
+///
+/// 未確認の変更を一件ずつ並べ、逐条閉じることができる。
+/// 脚注にデータの更新時刻を表示する。
+class _ChangeAlertCard extends StatelessWidget {
+  const _ChangeAlertCard({
+    required this.copy,
+    required this.changes,
+    required this.changeCheckAt,
+    required this.onDismissChange,
+  });
+
+  final AppCopy copy;
+  final List<ScheduleChange> changes;
+  final DateTime? changeCheckAt;
+  final void Function(ScheduleChange)? onDismissChange;
+
+  IconData _icon(ScheduleChangeKind kind) {
+    switch (kind) {
+      case ScheduleChangeKind.cancelled:
+        return Icons.event_busy_outlined;
+      case ScheduleChangeKind.makeup:
+        return Icons.add_circle_outline;
+      case ScheduleChangeKind.roomChanged:
+        return Icons.meeting_room_outlined;
+    }
+  }
+
+  String _subtitle(ScheduleChange change) {
+    final date = formatChangeDate(change.date);
+    final period = copy.periodLabel.replaceAll('{n}', '${change.period}');
+    final time = copy.periodTimes[change.period - 1];
+    final lines = <String>[
+      '$date $period $time',
+      changeKindLabel(change.kind, copy),
+    ];
+    if (change.kind == ScheduleChangeKind.roomChanged) {
+      lines.add(
+        copy.changeRoomDetail
+            .replaceFirst('{before}', change.roomBefore ?? '')
+            .replaceFirst('{after}', change.roomAfter ?? ''),
+      );
+    }
+    return lines.join('\n');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final checkAt = changeCheckAt;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(copy.changeAlertTitle, style: theme.textTheme.titleMedium),
+        const SizedBox(height: 8),
+        Card(
+          key: const ValueKey('changeAlertCard'),
+          child: Column(
+            children: [
+              for (final change in changes)
+                ListTile(
+                  leading: Icon(_icon(change.kind)),
+                  title: Text(
+                    change.courseName,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  subtitle: Text(_subtitle(change)),
+                  isThreeLine:
+                      change.kind == ScheduleChangeKind.roomChanged,
+                  trailing: IconButton(
+                    icon: const Icon(Icons.close),
+                    tooltip: copy.changeDismiss,
+                    onPressed: onDismissChange == null
+                        ? null
+                        : () => onDismissChange!(change),
+                  ),
+                ),
+              if (checkAt != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      copy.changeDataTime.replaceFirst(
+                        '{time}',
+                        formatStaleTime(checkAt),
+                      ),
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 今回の更新を確認できなかったことを示すカード。
+///
+/// 取得・解析が不完全な場合に表示し、「提醒なし＝変化なし」だと
+/// 誤解されないようにする。
+class _ChangeUnconfirmedCard extends StatelessWidget {
+  const _ChangeUnconfirmedCard({required this.copy});
+
+  final AppCopy copy;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      key: const ValueKey('changeUnconfirmedCard'),
+      child: ListTile(
+        leading: const Icon(Icons.help_outline),
+        title: Text(
+          copy.changeUnconfirmed,
+          style: theme.textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        subtitle: Text(copy.changeUnconfirmedDetail),
+        isThreeLine: true,
+      ),
+    );
+  }
+}
+
+
 class _NextCourseCard extends StatelessWidget {
   const _NextCourseCard({
     required this.copy,
@@ -999,6 +1412,10 @@ class _HomePage extends StatelessWidget {
     required this.courses,
     this.now,
     this.cancelledPeriods = const {},
+    this.pendingChanges = const [],
+    this.changeCheckAt,
+    this.changeCheckComplete = true,
+    this.onDismissChange,
     required this.notices,
     required this.onShowNotices,
     required this.onShowTimetable,
@@ -1009,6 +1426,10 @@ class _HomePage extends StatelessWidget {
   final List<CourseEntry>? courses;
   final DateTime? now;
   final Set<int> cancelledPeriods;
+  final List<ScheduleChange> pendingChanges;
+  final DateTime? changeCheckAt;
+  final bool changeCheckComplete;
+  final void Function(ScheduleChange)? onDismissChange;
   final List<PortalNotice>? notices;
   final VoidCallback onShowNotices;
   final VoidCallback onShowTimetable;
@@ -1031,6 +1452,19 @@ class _HomePage extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        if (pendingChanges.isNotEmpty) ...[
+          _ChangeAlertCard(
+            copy: copy,
+            changes: pendingChanges,
+            changeCheckAt: changeCheckAt,
+            onDismissChange: onDismissChange,
+          ),
+          const SizedBox(height: 16),
+        ],
+        if (!changeCheckComplete && changeCheckAt != null) ...[
+          _ChangeUnconfirmedCard(copy: copy),
+          const SizedBox(height: 16),
+        ],
         _NextCourseCard(
           copy: copy,
           next: next,
