@@ -59,7 +59,8 @@ class PortalWebViewPage extends StatefulWidget {
 
   /// Called with the credentials that just authenticated, before they are
   /// persisted (or discarded when [rememberPassword] is false).
-  final void Function(PortalCredentials credentials)? onCredentialsAuthenticated;
+  final void Function(PortalCredentials credentials)?
+  onCredentialsAuthenticated;
 
   /// Called when the portal shows its login page and no silent login may
   /// be attempted, so the app can return to its own login page instead of
@@ -89,6 +90,8 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
   bool _awaitingManualLogin = false;
   bool _submitPendingCredentials = false;
   bool _silentLoginInProgress = false;
+  String? _lastLoginFailureReason;
+  bool _holdsLoginLock = false;
   bool _authenticated = false;
   bool _navigationStarted = false;
   bool _backgroundSessionFinished = false;
@@ -181,6 +184,14 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
               tooltip: widget.readScheduleLabel,
               onPressed: _captureSchedule,
               icon: const Icon(Icons.download_outlined),
+            ),
+          if (_lastLoginFailureReason != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              child: Text(
+                '最近一次登录失败：$_lastLoginFailureReason',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
             ),
         ],
       ),
@@ -358,6 +369,7 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
       password: password,
     );
     _awaitingManualLogin = true;
+    _acquireLoginLock();
     _submitPendingCredentials = false;
     return true;
   }
@@ -390,6 +402,8 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
         _authenticated = true;
         _backgroundSessionTimeout?.cancel();
         _loginGuard.authenticated();
+        _releaseLoginLock();
+        _lastLoginFailureReason = null;
         _silentLoginInProgress = false;
         final pending = _pendingCredentials;
         _pendingCredentials = null;
@@ -433,6 +447,8 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
           _pendingCredentials = null;
           _submitPendingCredentials = false;
           await _resetSilentLoginFlag();
+          _releaseLoginLock();
+          _recordLoginFailure('login_failed');
           _showMessage(widget.loginFailedMessage);
           return null;
         }
@@ -440,6 +456,8 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
           _silentLoginInProgress = false;
           _loginGuard.rejected();
           await _resetSilentLoginFlag();
+          _releaseLoginLock();
+          _recordLoginFailure('silent_login_failed');
           _showMessage(widget.silentLoginFailedMessage);
           return null;
         }
@@ -462,20 +480,56 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     return null;
   }
 
+  bool _acquireLoginLock() {
+    if (_holdsLoginLock) return true;
+    if (!PortalLoginMutex.tryAcquire()) return false;
+    _holdsLoginLock = true;
+    return true;
+  }
+
+  void _releaseLoginLock() {
+    if (!_holdsLoginLock) return;
+    _holdsLoginLock = false;
+    PortalLoginMutex.release();
+  }
+
+  void _recordLoginFailure(String reason) {
+    _logDiagnostic('login failed: $reason', url: _currentUrl);
+    if (mounted) {
+      setState(() {
+        _lastLoginFailureReason = reason;
+      });
+    } else {
+      _lastLoginFailureReason = reason;
+    }
+  }
+
   Future<void> _trySilentLogin() async {
     if (!widget.rememberPassword) {
       return;
     }
     if (_silentLoginInProgress) return;
+    if (!_acquireLoginLock()) {
+      _logDiagnostic(
+        'silent login skipped: another login is in progress',
+        url: _currentUrl,
+      );
+      return;
+    }
     PortalCredentials? credentials;
     try {
       credentials = await _loginGuard.beginAttempt();
     } on FormatException {
       _logDiagnostic('stored credentials rejected', url: _currentUrl);
+      _releaseLoginLock();
+      _recordLoginFailure('stored_credentials_rejected');
       _showMessage(widget.silentLoginFailedMessage);
       return;
     }
-    if (credentials == null) return;
+    if (credentials == null) {
+      _releaseLoginLock();
+      return;
+    }
     _silentLoginInProgress = true;
     await _submitCredentials(credentials, silent: true);
   }
@@ -489,6 +543,10 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
       return;
     }
     final controller = _controller;
+    if (!_acquireLoginLock()) {
+      await _handleSubmissionFailure(silent, 'login_in_progress');
+      return;
+    }
     if (controller == null) {
       await _handleSubmissionFailure(silent, 'webview_not_ready');
       return;
@@ -496,22 +554,7 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     _silentLoginInProgress = silent;
     try {
       final result = await controller.callAsyncJavaScript(
-        functionBody: '''
-        const form = Array.from(document.forms).find((candidate) =>
-          candidate.querySelector('input[name="userName"]') &&
-          candidate.querySelector('input[name="password"]'));
-        if (!username.trim() || !password.trim()) {
-          return {error: 'credentials_missing'};
-        }
-        if (!form) return {error: 'login_form_missing'};
-        const submitter = form.querySelector('input[type="submit"][name="login"]');
-        if (!submitter) return {error: 'login_submitter_missing'};
-        form.querySelector('input[name="userName"]').value = username;
-        form.querySelector('input[name="password"]').value = password;
-        window.__melosSilentLogin = true;
-        setTimeout(() => submitter.click(), 30);
-        return {ok: true};
-      ''',
+        functionBody: portalLoginSubmitFunctionBody,
         arguments: {
           'username': credentials.username,
           'password': credentials.password,
@@ -537,6 +580,8 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
   }
 
   Future<void> _handleSubmissionFailure(bool silent, String reason) async {
+    _releaseLoginLock();
+    _recordLoginFailure(reason);
     _silentLoginInProgress = false;
     _submitPendingCredentials = false;
     _logDiagnostic('credential submission failed: $reason', url: _currentUrl);
@@ -1143,6 +1188,7 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
 
   @override
   void dispose() {
+    _releaseLoginLock();
     _backgroundSessionTimeout?.cancel();
     _backgroundSessionFinished = true;
     final headlessWebView = _headlessWebView;

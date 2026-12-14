@@ -119,6 +119,81 @@ PortalPageState portalPageStateFromHtml(String html) {
   );
 }
 
+/// 门户登录表单提交脚本（静默登录与手动登录共用，唯一来源）。
+/// 实测真实门户登录页：表单 id 为 wf_PTW0000011_20120827233559-form，
+/// method=post，onSubmit="return send();"，提交按钮是
+/// <button type="submit" tabindex="3">ログイン</button>，无 name、无 id；
+/// 旧代码只认 input[type="submit"][name="login"]，永远命不中。
+/// send() 是门户框架的 AJAX（序列化表单后 loadPortletPost），
+/// 禁止手工拼 POST，必须让页面自己的 send() 流程跑完。
+/// 轮询等表单出现且 hidden _flowExecutionKey 被页面 JS 填为非空（约10秒），
+/// 用原生 value setter 填 userName/password 并派发 input/change 事件，
+/// 再点击表单内真实的 button[type="submit"]，兜底任意 [type="submit"]，
+/// 再兜底 form.requestSubmit()。_eventId/_flowExecutionKey 由页面 JS 运行时填充，
+/// 本脚本不手工设置它们，只等待 _flowExecutionKey。
+/// 该字符串是 callAsyncJavaScript 的 functionBody，username/password 由 arguments 传入。
+const String portalLoginSubmitFunctionBody = r'''
+  const findLoginForm = () => {
+    const named = document.querySelector('#wf_PTW0000011_20120827233559-form');
+    if (named != null && named.querySelector('input[name="userName"]') != null && named.querySelector('input[name="password"]') != null) return named;
+    return Array.from(document.forms).find((candidate) => candidate.querySelector('input[name="userName"]') != null && candidate.querySelector('input[name="password"]') != null) || null;
+  };
+  const deadline = Date.now() + 10000;
+  let form = findLoginForm();
+  while (form == null || (form.querySelector('input[name="_flowExecutionKey"]') != null && form.querySelector('input[name="_flowExecutionKey"]').value === '')) {
+    if (Date.now() >= deadline) break;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    form = findLoginForm();
+  }
+  if (!username.trim() || !password.trim()) return {error: 'credentials_missing'};
+  if (form == null) return {error: 'login_form_missing'};
+  const flowKey = form.querySelector('input[name="_flowExecutionKey"]');
+  if (flowKey != null && flowKey.value === '') return {error: 'flow_execution_key_missing'};
+  const setNativeValue = (input, value) => {
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    setter.call(input, value);
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    input.dispatchEvent(new Event('change', {bubbles: true}));
+  };
+  const usernameInput = form.querySelector('input[name="userName"]');
+  const passwordInput = form.querySelector('input[name="password"]');
+  if (usernameInput == null || passwordInput == null) return {error: 'login_form_missing'};
+  setNativeValue(usernameInput, username);
+  setNativeValue(passwordInput, password);
+  window._melosSilentLogin = true;
+  const submitter = form.querySelector('button[type="submit"]') || form.querySelector('[type="submit"]');
+  if (submitter != null) {
+    setTimeout(() => submitter.click(), 30);
+    return {ok: true};
+  }
+  if (typeof form.requestSubmit === 'function') {
+    form.requestSubmit();
+    return {ok: true};
+  }
+  return {error: 'login_submitter_missing'};
+''';
+
+/// 门户登录的简单跨实例互斥锁。
+/// 门户页（前台手动登录）与后台 headless 静默登录是两个 PortalWebView 实例，
+/// 共用同一 isolate 的静态状态。手动登录进行中时静默登录不启动/不推进，
+/// 反之亦然：任一登录尝试先 tryAcquire，成功才提交；失败方直接放弃本次尝试，
+/// 持有方在登录成功、失败或 dispose 时 release。
+class PortalLoginMutex {
+  static bool _locked = false;
+
+  static bool get isLocked => _locked;
+
+  static bool tryAcquire() {
+    if (_locked) return false;
+    _locked = true;
+    return true;
+  }
+
+  static void release() {
+    _locked = false;
+  }
+}
+
 class SilentLoginGuard {
   SilentLoginGuard(this.credentials, {this.maxAttempts = 2});
 
@@ -189,8 +264,7 @@ class RememberPasswordStore {
 
   Future<bool> read() async => await _store.read(_key) != '0';
 
-  Future<void> write(bool value) async =>
-      _store.write(_key, value ? '1' : '0');
+  Future<void> write(bool value) async => _store.write(_key, value ? '1' : '0');
 }
 
 /// In-memory [SecureValueStore], for tests and for widgets that do not

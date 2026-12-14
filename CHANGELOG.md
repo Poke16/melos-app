@@ -1,5 +1,16 @@
 # 更新日志
 
+## 已知问题
+- Windows 端门户页显示过曝，疑似 WebView2/HDR 渲染链，待观察。
+
+## 2026-12-15
+- 修复门户登录提交：提交 JS 改为模拟真人——轮询等登录表单出现且 hidden _flowExecutionKey 被页面填为非空（约 10 秒超时），用原生 value setter 填 userName/password 并派发 input/change 事件，再点击表单内真实的 button[type="submit"]（兜底任意 [type="submit"]，再兜底 form.requestSubmit()），不再拼手工 POST，让页面自己的 send() 流程跑完；旧代码只认 input[type="submit"][name="login"]，真实按钮是无 name、无 id 的 button，永远命不中。
+- 静默登录与手动登录共用同一提交脚本（portalLoginSubmitFunctionBody），删除所有对 input[type="submit"][name="login"] 的假设。
+- 并发互斥：门户页手动登录进行中时，后台 headless 静默登录不启动/不推进，反之亦然（PortalLoginMutex）。
+- 失败可见：登录失败原因除 debugPrint 外存为状态，在门户登录页底部以小字显示最近一次失败原因。
+- 测试增至 162 个：新增提交脚本与互斥锁测试 4 个，现有 158 个无倒退；flutter analyze 干净。
+- 版本升至 1.4.1+7。
+
 ## 2026-12-14
 
 - 休讲・补讲・教室变更差分提醒：每次成功刷新后，把最新休讲・补讲信息和今日课程（科目、节次、教室）与上次缓存快照比对；只针对本人课表，新增休讲、新增补讲、教室变更时，首页顶部出现变动提示卡（科目、日期、变了什么，可逐条关闭，脚注数据更新时间），并在应用打开状态下发一次本地通知（无服务器，同一变动只提醒一次，去重存本地）。
