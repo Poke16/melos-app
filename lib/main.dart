@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'models/bus_schedule.dart';
+import 'models/page_cache.dart';
 import 'models/course_schedule_parser.dart';
 import 'models/portal_nav.dart';
 import 'models/portal_content_parser.dart';
@@ -59,6 +60,7 @@ class AppCopy {
     required this.noticesEmpty,
     required this.noticesParseFailed,
     required this.portalContentParseFailed,
+    required this.staleDataNotice,
     required this.portalContentEmpty,
     required this.back,
     required this.viewTimetable,
@@ -120,6 +122,7 @@ class AppCopy {
   final String noticesEmpty;
   final String noticesParseFailed;
   final String portalContentParseFailed;
+  final String staleDataNotice;
   final String portalContentEmpty;
   final String back;
   final String viewTimetable;
@@ -185,8 +188,9 @@ class AppCopy {
     unauthenticated: '未ログイン',
     readNotices: 'ポータルのお知らせを読み込む',
     noticesEmpty: 'お知らせはまだ読み込まれていません。',
-    noticesParseFailed: 'お知らせを読み取れませんでした。旧データは消去しました。',
-    portalContentParseFailed: 'ページを読み取れませんでした。旧データは消去しました。',
+    noticesParseFailed: 'お知らせを読み取れませんでした。',
+    portalContentParseFailed: 'ページを読み取れませんでした。',
+    staleDataNotice: 'これは{time}のデータです。更新に失敗しました。',
     portalContentEmpty: '表示できるポータル情報はありません。',
     back: '戻る',
     viewTimetable: '時間割を見る',
@@ -253,8 +257,9 @@ class AppCopy {
     unauthenticated: '未登录',
     readNotices: '读取门户通知',
     noticesEmpty: '尚未读取通知。',
-    noticesParseFailed: '无法读取通知，已清除旧数据。',
-    portalContentParseFailed: '无法读取门户页面，已清除旧数据。',
+    noticesParseFailed: '无法读取通知。',
+    portalContentParseFailed: '无法读取门户页面。',
+    staleDataNotice: '这是 {time} 的数据，刷新失败。',
     portalContentEmpty: '没有可显示的门户信息。',
     back: '返回',
     viewTimetable: '查看课表',
@@ -323,9 +328,9 @@ class AppCopy {
     unauthenticated: 'Not signed in',
     readNotices: 'Read portal notices',
     noticesEmpty: 'Notices have not been loaded yet.',
-    noticesParseFailed: 'Could not read notices. Previous data was cleared.',
-    portalContentParseFailed:
-        'Could not read the portal page. Previous data was cleared.',
+    noticesParseFailed: 'Could not read notices.',
+    portalContentParseFailed: 'Could not read the portal page.',
+    staleDataNotice: 'This is data from {time}. Refresh failed.',
     portalContentEmpty: 'No portal information to display.',
     back: 'Back',
     viewTimetable: 'View timetable',
@@ -364,6 +369,31 @@ class AppCopy {
   }
 }
 
+/// 古いデータであることを示すバナー用の時刻表示（M/d HH:mm）。
+String formatStaleTime(DateTime time) {
+  final hour = time.hour.toString().padLeft(2, '0');
+  final minute = time.minute.toString().padLeft(2, '0');
+  return '${time.month}/${time.day} $hour:$minute';
+}
+
+class _StaleDataBanner extends StatelessWidget {
+  const _StaleDataBanner({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Card(
+      color: scheme.tertiaryContainer,
+      child: ListTile(
+        leading: Icon(Icons.history, color: scheme.onTertiaryContainer),
+        title: Text(text),
+      ),
+    );
+  }
+}
+
 class MelosApp extends StatefulWidget {
   const MelosApp({
     super.key,
@@ -374,6 +404,12 @@ class MelosApp extends StatefulWidget {
     @visibleForTesting
     this.rememberPasswordStore = const RememberPasswordStore(),
     @visibleForTesting this.now,
+    @visibleForTesting this.initialNotices,
+    @visibleForTesting this.initialNoticesError,
+    @visibleForTesting this.initialFunctionContent,
+    @visibleForTesting this.initialFunctionError,
+    @visibleForTesting this.initialScheduleError,
+    @visibleForTesting this.initialSelectedFunction,
   });
 
   final CredentialStore credentialStore;
@@ -382,6 +418,12 @@ class MelosApp extends StatefulWidget {
   final bool enableStartupSilentLogin;
   final RememberPasswordStore rememberPasswordStore;
   final DateTime? now;
+  final List<PortalNotice>? initialNotices;
+  final String? initialNoticesError;
+  final PortalContent? initialFunctionContent;
+  final String? initialFunctionError;
+  final String? initialScheduleError;
+  final PortalFunction? initialSelectedFunction;
 
   @override
   State<MelosApp> createState() => _MelosAppState();
@@ -397,13 +439,15 @@ class _MelosAppState extends State<MelosApp> {
   PortalCredentials? _inMemoryCredentials;
   String? _credentialsError;
   List<CourseEntry>? _portalCourses;
-  final Map<AcademicTerm, List<CourseEntry>> _scheduleCache = {};
+  final Map<AcademicTerm, PageCache<List<CourseEntry>>> _scheduleCache = {};
   String? _scheduleError;
-  List<PortalNotice>? _notices;
+  PageCache<List<PortalNotice>>? _noticesCache;
   String? _noticesError;
   PortalFunction? _selectedFunction;
-  PortalContent? _functionContent;
+  PageCache<PortalContent>? _functionCache;
   String? _functionError;
+
+  DateTime get _now => widget.now ?? DateTime.now();
 
   @override
   void initState() {
@@ -413,8 +457,23 @@ class _MelosAppState extends State<MelosApp> {
       final courses = widget.initialCourses
           ?.where((course) => course.term == term)
           .toList();
-      if (courses != null) _scheduleCache[term] = courses;
+      if (courses != null) {
+        _scheduleCache[term] = PageCache.now(courses, fetchedAt: _now);
+      }
     }
+    if (widget.initialNotices != null) {
+      _noticesCache = PageCache.now(widget.initialNotices!, fetchedAt: _now);
+    }
+    _noticesError = widget.initialNoticesError;
+    if (widget.initialFunctionContent != null) {
+      _functionCache = PageCache.now(
+        widget.initialFunctionContent!,
+        fetchedAt: _now,
+      );
+    }
+    _functionError = widget.initialFunctionError;
+    _scheduleError = widget.initialScheduleError;
+    _selectedFunction = widget.initialSelectedFunction;
     _loadCredentials();
   }
 
@@ -470,15 +529,15 @@ class _MelosAppState extends State<MelosApp> {
     final copy = AppCopy.of(_language);
     try {
       final schedule = CourseScheduleParser().parseSchedule(html, term: term);
-      final updatedCache = Map<AcademicTerm, List<CourseEntry>>.of(
+      final updatedCache = Map<AcademicTerm, PageCache<List<CourseEntry>>>.of(
         _scheduleCache,
-      )..[schedule.term] = schedule.courses;
+      )..[term] = PageCache.now(schedule.courses, fetchedAt: _now);
       setState(() {
         _scheduleCache
           ..clear()
           ..addAll(updatedCache);
         _portalCourses = _scheduleCache.values
-            .expand((courses) => courses)
+            .expand((cache) => cache.data)
             .toList();
         _scheduleError = null;
       });
@@ -498,14 +557,13 @@ class _MelosAppState extends State<MelosApp> {
       if (!mounted) return;
       setState(() {
         _selectedFunction = function;
-        _functionContent = content;
+        _functionCache = PageCache.now(content, fetchedAt: _now);
         _functionError = null;
       });
     } on PortalContentParseException {
       if (!mounted) return;
       setState(() {
         _selectedFunction = function;
-        _functionContent = null;
         _functionError = AppCopy.of(_language).portalContentParseFailed;
       });
     }
@@ -516,13 +574,12 @@ class _MelosAppState extends State<MelosApp> {
       final notices = const PortalNoticeParser().parse(html);
       if (!mounted) return;
       setState(() {
-        _notices = notices;
+        _noticesCache = PageCache.now(notices, fetchedAt: _now);
         _noticesError = null;
       });
     } on PortalContentParseException {
       if (!mounted) return;
       setState(() {
-        _notices = const [];
         _noticesError = AppCopy.of(_language).noticesParseFailed;
       });
     }
@@ -540,7 +597,6 @@ class _MelosAppState extends State<MelosApp> {
 
   void _startNoticesRead(AppCopy copy) {
     setState(() {
-      _notices = null;
       _noticesError = null;
     });
     final function = portalFunctions.firstWhere((item) => item.name == '新着掲示');
@@ -551,7 +607,7 @@ class _MelosAppState extends State<MelosApp> {
     if (fn.isReadOnly) {
       setState(() {
         _selectedFunction = fn;
-        _functionContent = null;
+        _functionCache = null;
         _functionError = null;
       });
     }
@@ -651,10 +707,10 @@ class _MelosAppState extends State<MelosApp> {
       _scheduleCache.clear();
       _portalCourses = null;
       _scheduleError = null;
-      _notices = null;
+      _noticesCache = null;
       _noticesError = null;
       _selectedFunction = null;
-      _functionContent = null;
+      _functionCache = null;
       _functionError = null;
     });
   }
@@ -750,7 +806,7 @@ class _MelosAppState extends State<MelosApp> {
                   _HomePage(
                     copy: copy,
                     courses: _portalCourses,
-                    notices: _notices,
+                    notices: _noticesCache?.data,
                     onShowNotices: () => setState(() => _selectedTab = 3),
                     onShowTimetable: () => setState(() => _selectedTab = 1),
                     onReadSchedule: () => _startScheduleRead(copy),
@@ -759,26 +815,32 @@ class _MelosAppState extends State<MelosApp> {
                     copy: copy,
                     courses: _portalCourses,
                     scheduleError: _scheduleError,
+                    scheduleFetchedAt: {
+                      for (final entry in _scheduleCache.entries)
+                        entry.key: entry.value.fetchedAt,
+                    },
                     onReadSchedule: () => _startScheduleRead(copy),
                     now: widget.now,
                   ),
                   BusPage(copy: copy, now: widget.now),
                   _NoticesPage(
                     copy: copy,
-                    notices: _notices,
+                    notices: _noticesCache?.data,
                     error: _noticesError,
+                    staleFetchedAt: _noticesCache?.fetchedAt,
                     onReadNotices: () => _startNoticesRead(copy),
                     onOpenNotice: (notice) => _openNotice(copy, notice),
                   ),
                   _AllFunctionsPage(
                     copy: copy,
                     selectedFunction: _selectedFunction,
-                    content: _functionContent,
+                    content: _functionCache?.data,
                     error: _functionError,
+                    staleFetchedAt: _functionCache?.fetchedAt,
                     onBack: () {
                       setState(() {
                         _selectedFunction = null;
-                        _functionContent = null;
+                        _functionCache = null;
                         _functionError = null;
                       });
                     },
@@ -946,6 +1008,7 @@ class _TimetablePage extends StatefulWidget {
     required this.courses,
     required this.scheduleError,
     required this.onReadSchedule,
+    required this.scheduleFetchedAt,
     this.now,
   });
 
@@ -953,6 +1016,7 @@ class _TimetablePage extends StatefulWidget {
   final List<CourseEntry>? courses;
   final String? scheduleError;
   final VoidCallback onReadSchedule;
+  final Map<AcademicTerm, DateTime> scheduleFetchedAt;
   final DateTime? now;
 
   @override
@@ -1018,11 +1082,21 @@ class _TimetablePageState extends State<_TimetablePage> {
           },
         ),
         const SizedBox(height: 12),
-        if (widget.scheduleError case final error?)
+        if (widget.scheduleError != null &&
+            termCourses.isNotEmpty &&
+            widget.scheduleFetchedAt[_term] != null)
+          _StaleDataBanner(
+            text: copy.staleDataNotice.replaceAll(
+              '{time}',
+              formatStaleTime(widget.scheduleFetchedAt[_term]!),
+            ),
+          ),
+        if (widget.scheduleError != null &&
+            (widget.courses == null || termCourses.isEmpty))
           Card(
             child: ListTile(
               leading: Icon(Icons.error_outline, color: scheme.error),
-              title: Text(error),
+              title: Text(widget.scheduleError!),
             ),
           )
         else if (widget.courses == null || termCourses.isEmpty)
@@ -1444,6 +1518,7 @@ class _NoticesPage extends StatelessWidget {
     required this.error,
     required this.onReadNotices,
     required this.onOpenNotice,
+    required this.staleFetchedAt,
   });
 
   final AppCopy copy;
@@ -1451,6 +1526,7 @@ class _NoticesPage extends StatelessWidget {
   final String? error;
   final VoidCallback onReadNotices;
   final ValueChanged<PortalNotice> onOpenNotice;
+  final DateTime? staleFetchedAt;
 
   @override
   Widget build(BuildContext context) {
@@ -1464,7 +1540,17 @@ class _NoticesPage extends StatelessWidget {
           label: Text(copy.readNotices),
         ),
         const SizedBox(height: 12),
-        if (error != null)
+        if (error != null &&
+            notices != null &&
+            notices!.isNotEmpty &&
+            staleFetchedAt != null)
+          _StaleDataBanner(
+            text: copy.staleDataNotice.replaceAll(
+              '{time}',
+              formatStaleTime(staleFetchedAt!),
+            ),
+          ),
+        if (error != null && (notices == null || notices!.isEmpty))
           Card(
             child: ListTile(
               leading: Icon(Icons.error_outline, color: scheme.error),
@@ -1502,12 +1588,14 @@ class _PortalContentPage extends StatelessWidget {
     required this.content,
     required this.error,
     required this.onBack,
+    required this.staleFetchedAt,
   });
 
   final AppCopy copy;
   final PortalContent? content;
   final String? error;
   final VoidCallback onBack;
+  final DateTime? staleFetchedAt;
 
   @override
   Widget build(BuildContext context) {
@@ -1525,7 +1613,14 @@ class _PortalContentPage extends StatelessWidget {
             label: Text(copy.back),
           ),
         ),
-        if (error != null)
+        if (error != null && value != null && staleFetchedAt != null)
+          _StaleDataBanner(
+            text: copy.staleDataNotice.replaceAll(
+              '{time}',
+              formatStaleTime(staleFetchedAt!),
+            ),
+          ),
+        if (error != null && value == null)
           Card(
             child: ListTile(
               leading: Icon(Icons.error_outline, color: scheme.error),
@@ -1741,6 +1836,7 @@ class _AllFunctionsPage extends StatelessWidget {
     required this.error,
     required this.onBack,
     required this.onOpenFunction,
+    required this.staleFetchedAt,
   });
 
   final AppCopy copy;
@@ -1749,6 +1845,7 @@ class _AllFunctionsPage extends StatelessWidget {
   final String? error;
   final VoidCallback onBack;
   final ValueChanged<PortalFunction> onOpenFunction;
+  final DateTime? staleFetchedAt;
 
   @override
   Widget build(BuildContext context) {
@@ -1757,6 +1854,7 @@ class _AllFunctionsPage extends StatelessWidget {
         copy: copy,
         content: content,
         error: error,
+        staleFetchedAt: staleFetchedAt,
         onBack: onBack,
       );
     }
