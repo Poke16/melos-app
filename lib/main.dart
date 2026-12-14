@@ -11,6 +11,7 @@ import 'models/course_schedule_parser.dart';
 import 'models/portal_nav.dart';
 import 'models/portal_content_parser.dart';
 import 'models/week_grid.dart';
+import 'models/today_courses.dart';
 import 'services/portal_auth.dart';
 import 'widgets/portal_web_view.dart';
 
@@ -45,6 +46,10 @@ class AppCopy {
     required this.readSchedule,
     required this.scheduleParseFailed,
     required this.scheduleEmpty,
+    required this.nextCourseTitle,
+    required this.periodLabel,
+    required this.noMoreCoursesToday,
+    required this.noCoursesToday,
     required this.portalData,
     required this.loginTitle,
     required this.studentId,
@@ -107,6 +112,10 @@ class AppCopy {
   final String readSchedule;
   final String scheduleParseFailed;
   final String scheduleEmpty;
+  final String nextCourseTitle;
+  final String periodLabel;
+  final String noMoreCoursesToday;
+  final String noCoursesToday;
   final String portalData;
   final String loginTitle;
   final String studentId;
@@ -175,6 +184,10 @@ class AppCopy {
     readSchedule: 'ポータルの時間割を読み取る',
     scheduleParseFailed: '時間割を読み取れませんでした。表示内容を確認して再試行してください。',
     scheduleEmpty: 'この学期の授業はありません。',
+    nextCourseTitle: '次の授業',
+    periodLabel: '{n}限',
+    noMoreCoursesToday: '今日の授業は終了しました',
+    noCoursesToday: '今日は授業がありません',
     portalData: 'ポータルから読み取ったデータ（端末内のみ）',
     loginTitle: 'MELOS にログイン',
     studentId: '学籍番号',
@@ -244,6 +257,10 @@ class AppCopy {
     readSchedule: '读取门户课表',
     scheduleParseFailed: '无法读取课表，请确认页面内容后重试。',
     scheduleEmpty: '本学期没有课程。',
+    nextCourseTitle: '下一节课',
+    periodLabel: '第 {n} 节',
+    noMoreCoursesToday: '今天的课程已结束',
+    noCoursesToday: '今天没有课程',
     portalData: '从门户读取的数据（仅保留在本机内存）',
     loginTitle: '登录 MELOS',
     studentId: '学号',
@@ -315,6 +332,10 @@ class AppCopy {
     scheduleParseFailed:
         'Could not read the timetable. Check the page and retry.',
     scheduleEmpty: 'There are no classes for this semester.',
+    nextCourseTitle: 'Next class',
+    periodLabel: 'Period {n}',
+    noMoreCoursesToday: 'No more classes today',
+    noCoursesToday: 'No classes today',
     portalData: 'Read from the portal (kept in device memory only)',
     loginTitle: 'Sign in to MELOS',
     studentId: 'Student ID',
@@ -410,6 +431,7 @@ class MelosApp extends StatefulWidget {
     @visibleForTesting this.initialFunctionError,
     @visibleForTesting this.initialScheduleError,
     @visibleForTesting this.initialSelectedFunction,
+    @visibleForTesting this.initialCancelledPeriods,
   });
 
   final CredentialStore credentialStore;
@@ -424,6 +446,7 @@ class MelosApp extends StatefulWidget {
   final String? initialFunctionError;
   final String? initialScheduleError;
   final PortalFunction? initialSelectedFunction;
+  final Set<int>? initialCancelledPeriods;
 
   @override
   State<MelosApp> createState() => _MelosAppState();
@@ -446,6 +469,8 @@ class _MelosAppState extends State<MelosApp> {
   PortalFunction? _selectedFunction;
   PageCache<PortalContent>? _functionCache;
   String? _functionError;
+  // 当日休讲的节次。休讲数据的来源下一轮接入，在此之前为空。
+  Set<int> _cancelledPeriods = {};
 
   DateTime get _now => widget.now ?? DateTime.now();
 
@@ -474,6 +499,7 @@ class _MelosAppState extends State<MelosApp> {
     _functionError = widget.initialFunctionError;
     _scheduleError = widget.initialScheduleError;
     _selectedFunction = widget.initialSelectedFunction;
+    _cancelledPeriods = {...?widget.initialCancelledPeriods};
     _loadCredentials();
   }
 
@@ -806,6 +832,8 @@ class _MelosAppState extends State<MelosApp> {
                   _HomePage(
                     copy: copy,
                     courses: _portalCourses,
+                    now: widget.now,
+                    cancelledPeriods: _cancelledPeriods,
                     notices: _noticesCache?.data,
                     onShowNotices: () => setState(() => _selectedTab = 3),
                     onShowTimetable: () => setState(() => _selectedTab = 1),
@@ -903,10 +931,74 @@ class _MelosAppState extends State<MelosApp> {
   }
 }
 
+/// 首页「下一节课」卡片：显示下一节课的时间、科目、老师。
+/// 教室只在解析出可靠值时才显示（课表网格不含教室信息时为 null，不显示）。
+/// 没有下一节课时显示明确的空状态文案（今天已无课 / 今天没有课）。
+class _NextCourseCard extends StatelessWidget {
+  const _NextCourseCard({
+    required this.copy,
+    required this.next,
+    required this.hasCoursesToday,
+    required this.onShowTimetable,
+  });
+
+  final AppCopy copy;
+  final TodayCourseItem? next;
+  final bool hasCoursesToday;
+  final VoidCallback onShowTimetable;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final item = next;
+    final Widget tile;
+    if (item == null) {
+      tile = ListTile(
+        leading: const Icon(Icons.event_busy_outlined),
+        title: Text(
+          hasCoursesToday ? copy.noMoreCoursesToday : copy.noCoursesToday,
+        ),
+        onTap: onShowTimetable,
+      );
+    } else {
+      final course = item.course;
+      final room = course.room;
+      tile = ListTile(
+        leading: const Icon(Icons.schedule_outlined),
+        title: Text(
+          course.name,
+          style: theme.textTheme.titleMedium?.copyWith(
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        subtitle: Text(
+          [
+            '${copy.periodLabel.replaceAll('{n}', '${course.period}')} ${copy.periodTimes[course.period - 1]}',
+            if (room != null && room.isNotEmpty) room,
+            if (course.teacher != null) course.teacher!,
+          ].join('\n'),
+        ),
+        isThreeLine: course.teacher != null,
+        onTap: onShowTimetable,
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(copy.nextCourseTitle, style: theme.textTheme.titleMedium),
+        const SizedBox(height: 8),
+        Card(key: const ValueKey('nextCourseCard'), child: tile),
+      ],
+    );
+  }
+}
+
 class _HomePage extends StatelessWidget {
   const _HomePage({
     required this.copy,
     required this.courses,
+    this.now,
+    this.cancelledPeriods = const {},
     required this.notices,
     required this.onShowNotices,
     required this.onShowTimetable,
@@ -915,6 +1007,8 @@ class _HomePage extends StatelessWidget {
 
   final AppCopy copy;
   final List<CourseEntry>? courses;
+  final DateTime? now;
+  final Set<int> cancelledPeriods;
   final List<PortalNotice>? notices;
   final VoidCallback onShowNotices;
   final VoidCallback onShowTimetable;
@@ -924,12 +1018,26 @@ class _HomePage extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
+    final now = this.now ?? DateTime.now();
     final todayCourses = courses
-        ?.where((course) => course.weekday == DateTime.now().weekday)
+        ?.where((course) => course.weekday == now.weekday)
         .toList();
+    final next = nextCourse(
+      courses ?? const [],
+      now,
+      cancelledPeriods: cancelledPeriods,
+    );
+    final hasCoursesToday = todayCourses != null && todayCourses.isNotEmpty;
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        _NextCourseCard(
+          copy: copy,
+          next: next,
+          hasCoursesToday: hasCoursesToday,
+          onShowTimetable: onShowTimetable,
+        ),
+        const SizedBox(height: 16),
         Card(
           child: ListTile(
             leading: Icon(Icons.notifications_outlined, color: scheme.primary),
