@@ -1,3 +1,5 @@
+// flutter/material.dart の非推奨 info を抑制する（lib/main.dart の注記を参照）。
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:melos_app/main.dart';
