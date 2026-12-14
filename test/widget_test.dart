@@ -144,59 +144,76 @@ void main() {
       expect(find.text('MELOS にログイン'), findsOneWidget);
     },
   );
-}
+  testWidgets('login page shows the remember-password switch on by default',
+      (tester) async {
+    await tester.pumpWidget(
+      MelosApp(
+        credentialStore: MemoryCredentialStore(),
+        rememberPasswordStore: RememberPasswordStore(MemorySecureValueStore()),
+        enableStartupSilentLogin: false,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('パスワードを保存する'), findsOneWidget);
+    expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+  });
 
+  testWidgets('toggling the remember-password switch off persists the choice',
+      (tester) async {
+    final rememberStore = RememberPasswordStore(MemorySecureValueStore());
+    await tester.pumpWidget(
+      MelosApp(
+        credentialStore: MemoryCredentialStore(),
+        rememberPasswordStore: rememberStore,
+        enableStartupSilentLogin: false,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
+    expect(await rememberStore.read(), isFalse);
+  });
 
-testWidgets('login page shows the remember-password switch on by default',
-    (tester) async {
-  await tester.pumpWidget(
-    MelosApp(
-      credentialStore: MemoryCredentialStore(),
-      rememberPasswordStore: RememberPasswordStore(MemorySecureValueStore()),
-      enableStartupSilentLogin: false,
-    ),
-  );
-  await tester.pumpAndSettle();
-  expect(find.text('パスワードを保存する'), findsOneWidget);
-  expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
-});
+  testWidgets('turning the switch off in settings clears stored credentials',
+      (tester) async {
+    final credentialStore = MemoryCredentialStore.withSavedCredentials();
+    await tester.pumpWidget(
+      MelosApp(
+        credentialStore: credentialStore,
+        rememberPasswordStore: RememberPasswordStore(MemorySecureValueStore()),
+        enableStartupSilentLogin: false,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('マイページ'));
+    await tester.pumpAndSettle();
+    expect(find.text('パスワードを保存する'), findsOneWidget);
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
+    expect(await credentialStore.read(), isNull);
+  });
 
-testWidgets('toggling the remember-password switch off persists the choice',
-    (tester) async {
-  final rememberStore = RememberPasswordStore(MemorySecureValueStore());
-  await tester.pumpWidget(
-    MelosApp(
-      credentialStore: MemoryCredentialStore(),
-      rememberPasswordStore: rememberStore,
-      enableStartupSilentLogin: false,
-    ),
-  );
-  await tester.pumpAndSettle();
-  await tester.tap(find.byType(Switch));
-  await tester.pumpAndSettle();
-  expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
-  expect(await rememberStore.read(), isFalse);
-});
-
-testWidgets('turning the switch off in settings clears stored credentials',
-    (tester) async {
-  final credentialStore = MemoryCredentialStore.withSavedCredentials();
-  await tester.pumpWidget(
-    MelosApp(
+  testWidgets('switch off clears stored credentials on cold start',
+      (tester) async {
+    final credentialStore = MemoryCredentialStore.withSavedCredentials();
+    final flagStore = MemorySecureValueStore();
+    await RememberPasswordStore(flagStore).write(false);
+    await tester.pumpWidget(MelosApp(
       credentialStore: credentialStore,
-      rememberPasswordStore: RememberPasswordStore(MemorySecureValueStore()),
+      rememberPasswordStore: RememberPasswordStore(flagStore),
       enableStartupSilentLogin: false,
-    ),
-  );
-  await tester.pumpAndSettle();
-  await tester.tap(find.text('マイページ'));
-  await tester.pumpAndSettle();
-  expect(find.text('パスワードを保存する'), findsOneWidget);
-  await tester.tap(find.byType(Switch));
-  await tester.pumpAndSettle();
-  expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
-  expect(await credentialStore.read(), isNull);
-});
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('MELOS \u306b\u30ed\u30b0\u30a4\u30f3'), findsOneWidget);
+    final passwordField = tester.widget<TextField>(find.byWidgetPredicate(
+        (widget) => widget is TextField && widget.obscureText));
+    expect(passwordField.controller?.text ?? '', isEmpty);
+    expect(await credentialStore.read(), isNull);
+    expect(find.text('\u81ea\u52d5\u30ed\u30b0\u30a4\u30f3\u306b\u5931\u6557\u3057\u305f\u305f\u3081\u3001\u518d\u8a66\u884c\u3092\u505c\u6b62\u3057\u307e\u3057\u305f\u3002\u30dd\u30fc\u30bf\u30eb\u3067\u624b\u52d5\u30ed\u30b0\u30a4\u30f3\u3057\u3066\u304f\u3060\u3055\u3044\u3002'), findsNothing);
+  });
+}
 
 class MemoryCredentialStore implements CredentialStore {
   MemoryCredentialStore({this.saved});
