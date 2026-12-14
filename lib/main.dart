@@ -282,6 +282,7 @@ class MelosApp extends StatefulWidget {
     @visibleForTesting this.initialCourses,
     @visibleForTesting this.enableStartupSilentLogin = true,
     @visibleForTesting this.rememberPasswordStore = const RememberPasswordStore(),
+  @visibleForTesting this.now,
   });
 
   final CredentialStore credentialStore;
@@ -289,6 +290,7 @@ class MelosApp extends StatefulWidget {
   final List<CourseEntry>? initialCourses;
   final bool enableStartupSilentLogin;
   final RememberPasswordStore rememberPasswordStore;
+  final DateTime? now;
 
   @override
   State<MelosApp> createState() => _MelosAppState();
@@ -664,6 +666,7 @@ class _MelosAppState extends State<MelosApp> {
                     courses: _portalCourses,
                     scheduleError: _scheduleError,
                     onReadSchedule: () => _startScheduleRead(copy),
+            now: widget.now,
                   ),
                   _NoticesPage(
                     copy: copy,
@@ -843,19 +846,27 @@ class _TimetablePage extends StatefulWidget {
     required this.courses,
     required this.scheduleError,
     required this.onReadSchedule,
+    this.now,
   });
 
   final AppCopy copy;
   final List<CourseEntry>? courses;
   final String? scheduleError;
   final VoidCallback onReadSchedule;
+  final DateTime? now;
 
   @override
   State<_TimetablePage> createState() => _TimetablePageState();
 }
 
 class _TimetablePageState extends State<_TimetablePage> {
-  AcademicTerm _term = academicTermForDate(DateTime.now());
+  late AcademicTerm _term;
+
+  @override
+  void initState() {
+    super.initState();
+    _term = academicTermForDate(widget.now ?? DateTime.now());
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -866,7 +877,7 @@ class _TimetablePageState extends State<_TimetablePage> {
       (course) => course.term == _term,
     );
     final grid = buildWeekGrid(termCourses.toList());
-    final now = DateTime.now();
+    final now = widget.now ?? DateTime.now();
     final monday = now.subtract(Duration(days: now.weekday - 1));
     final todayIndex = now.weekday - 1;
     final weekDates = List<DateTime>.generate(

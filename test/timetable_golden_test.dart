@@ -17,6 +17,7 @@ void main() {
       MelosApp(
         credentialStore: _SavedCredentials(),
         rememberPasswordStore: RememberPasswordStore(MemorySecureValueStore()),
+        now: DateTime(2026, 12, 13),
         enableStartupSilentLogin: false,
         initialCourses: const [
           CourseEntry(
