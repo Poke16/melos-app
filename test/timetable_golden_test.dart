@@ -16,6 +16,7 @@ void main() {
     await tester.pumpWidget(
       MelosApp(
         credentialStore: _SavedCredentials(),
+        rememberPasswordStore: RememberPasswordStore(MemorySecureValueStore()),
         enableStartupSilentLogin: false,
         initialCourses: const [
           CourseEntry(

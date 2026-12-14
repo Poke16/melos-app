@@ -178,7 +178,10 @@ void main() {
         credentials: credentials,
         rememberPassword: true,
       );
-      expect(await store.read(), credentials);
+      final saved = await store.read();
+      expect(saved, isNotNull);
+      expect(saved?.username, credentials.username);
+      expect(saved?.password, credentials.password);
     });
 
     test('removes previously stored credentials when remember is off', () async {
