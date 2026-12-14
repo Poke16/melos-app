@@ -143,6 +143,69 @@ void main() {
     guard.rejected();
     expect(await guard.beginAttempt(), isNull);
   });
+
+  group('RememberPasswordStore', () {
+    test('defaults to on when nothing is stored', () async {
+      final store = RememberPasswordStore(FakeSecureValueStore());
+      expect(await store.read(), isTrue);
+    });
+
+    test('persists off and on', () async {
+      final store = RememberPasswordStore(FakeSecureValueStore());
+      await store.write(false);
+      expect(await store.read(), isFalse);
+      await store.write(true);
+      expect(await store.read(), isTrue);
+    });
+
+    test('treats any non-zero value as on', () async {
+      final backing = FakeSecureValueStore();
+      await backing.write('remember_password', 'yes');
+      expect(await RememberPasswordStore(backing).read(), isTrue);
+    });
+  });
+
+  group('persistCredentialsForLogin', () {
+    const credentials = PortalCredentials(
+      username: 's123',
+      password: 'secret',
+    );
+
+    test('writes credentials when remember is on', () async {
+      final store = SecureCredentialStore(storage: FakeSecureValueStore());
+      await persistCredentialsForLogin(
+        store: store,
+        credentials: credentials,
+        rememberPassword: true,
+      );
+      expect(await store.read(), credentials);
+    });
+
+    test('removes previously stored credentials when remember is off', () async {
+      final store = SecureCredentialStore(storage: FakeSecureValueStore());
+      await store.write(credentials);
+      await persistCredentialsForLogin(
+        store: store,
+        credentials: const PortalCredentials(
+          username: 's123',
+          password: 'new-secret',
+        ),
+        rememberPassword: false,
+      );
+      expect(await store.read(), isNull);
+    });
+
+    test('keeps storage empty when remember is off and nothing was stored',
+        () async {
+      final store = SecureCredentialStore(storage: FakeSecureValueStore());
+      await persistCredentialsForLogin(
+        store: store,
+        credentials: credentials,
+        rememberPassword: false,
+      );
+      expect(await store.read(), isNull);
+    });
+  });
 }
 
 class FakeSecureValueStore implements SecureValueStore {
@@ -170,66 +233,3 @@ class FakePortalSessionCleaner implements PortalSessionCleaner {
     wasCleared = true;
   }
 }
-
-group('RememberPasswordStore', () {
-  test('defaults to on when nothing is stored', () async {
-    final store = RememberPasswordStore(FakeSecureValueStore());
-    expect(await store.read(), isTrue);
-  });
-
-  test('persists off and on', () async {
-    final store = RememberPasswordStore(FakeSecureValueStore());
-    await store.write(false);
-    expect(await store.read(), isFalse);
-    await store.write(true);
-    expect(await store.read(), isTrue);
-  });
-
-  test('treats any non-zero value as on', () async {
-    final backing = FakeSecureValueStore();
-    await backing.write('remember_password', 'yes');
-    expect(await RememberPasswordStore(backing).read(), isTrue);
-  });
-});
-
-group('persistCredentialsForLogin', () {
-  const credentials = PortalCredentials(
-    studentId: 's123',
-    password: 'secret',
-  );
-
-  test('writes credentials when remember is on', () async {
-    final store = SecureCredentialStore(storage: FakeSecureValueStore());
-    await persistCredentialsForLogin(
-      store: store,
-      credentials: credentials,
-      rememberPassword: true,
-    );
-    expect(await store.read(), credentials);
-  });
-
-  test('removes previously stored credentials when remember is off', () async {
-    final store = SecureCredentialStore(storage: FakeSecureValueStore());
-    await store.write(credentials);
-    await persistCredentialsForLogin(
-      store: store,
-      credentials: const PortalCredentials(
-        studentId: 's123',
-        password: 'new-secret',
-      ),
-      rememberPassword: false,
-    );
-    expect(await store.read(), isNull);
-  });
-
-  test('keeps storage empty when remember is off and nothing was stored',
-      () async {
-    final store = SecureCredentialStore(storage: FakeSecureValueStore());
-    await persistCredentialsForLogin(
-      store: store,
-      credentials: credentials,
-      rememberPassword: false,
-    );
-    expect(await store.read(), isNull);
-  });
-});
