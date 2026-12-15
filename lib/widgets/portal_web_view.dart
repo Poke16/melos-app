@@ -206,17 +206,18 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
               ),
             ),
           Expanded(
-            child: IgnorePointer(
-              child: InAppWebView(
-                initialUrlRequest: URLRequest(url: WebUri(portalBaseUrl)),
-                initialSettings: _webViewSettings,
-                onWebViewCreated: _onWebViewCreated,
-                shouldOverrideUrlLoading: _shouldOverrideUrlLoading,
-                onCreateWindow: _onCreateWindow,
-                onLoadStart: _onLoadStart,
-                onLoadStop: _onLoadStop,
-                onReceivedError: _onReceivedError,
-              ),
+            // 以前这里包着 IgnorePointer，可见门户页完全收不到触摸，
+            // 登录失败横幅让用户「在门户页确认输入、手动重试」却根本点不动，
+            // 是死路。2026-12-15 移除，手动兜底恢复可用。
+            child: InAppWebView(
+              initialUrlRequest: URLRequest(url: WebUri(portalBaseUrl)),
+              initialSettings: _webViewSettings,
+              onWebViewCreated: _onWebViewCreated,
+              shouldOverrideUrlLoading: _shouldOverrideUrlLoading,
+              onCreateWindow: _onCreateWindow,
+              onLoadStart: _onLoadStart,
+              onLoadStop: _onLoadStop,
+              onReceivedError: _onReceivedError,
             ),
           ),
         ],

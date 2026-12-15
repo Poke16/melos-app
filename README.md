@@ -59,7 +59,8 @@ MELOS は時間割、休講・補講、お知らせ、履修、レポート、�
 - CI はこの値をそのまま使い、`--build-name` / `--build-number` で別の番号を指定しません。Release 公開と Pages 更新は CI から行わず、監査後に手動で行います。
 
 ### ビルド修正履歴
-- 2026-12-15：ポータルログインの送信処理を修正しました。実測したログインページの `<button type="submit">ログイン</button>`（name・id なし）をクリックする方式に変更し、hidden の `_flowExecutionKey` がページ側で設定されるまで約 10 秒待ってから、ネイティブの value setter で userName/password を設定して input/change イベントを送ります。手動ログインと headless のサイレントログインの同時実行を排他制御し、直近のログイン失敗理由をログインページに小さく表示します。バージョンを 1.4.1+7 に上げました。
+- 2026-12-15（1.4.2+8）：ログイン修正の自己検証で見つけた 3 点を訂正しました。①送信スクリプトが置いていた `window._melosSilentLogin` は、認証情報キャプチャ側が読む `window.__melosSilentLogin` と名前がずれていて、自動送信が手動送信と誤認されていました（サイレントログイン失敗時に誤ったバナー表示と状態の詰まりが発生）。名前を統一し回帰テストを追加しました。②`_flowExecutionKey` はログインフォーム内ではなく TopForm にあり、`loadPortletPost` も参照しないため、それを待つ処理（実質空転）を削除しました。③ポータル画面の WebView を包んでいた `IgnorePointer` を外し、失敗時に案内される「ポータルで手動で再試行」が実際に操作できるようにしました。
+- 2026-12-15：ポータルログインの送信処理を修正しました。実測したログインページの `<button type="submit">ログイン</button>`（name・id なし）をクリックする方式に変更し、ログインフォームの出現を約 10 秒まで待ってから、ネイティブの value setter で userName/password を設定して input/change イベントを送ります。手動ログインと headless のサイレントログインの同時実行を排他制御し、直近のログイン失敗理由をログインページに小さく表示します。バージョンを 1.4.1+7 に上げました。
 - 2026-12-13：iOS の CocoaPods trunk CDN source と最低対応 iOS 15.0 を明示しました。Platform builds workflow では Windows、Android APK、iOS 未署名アプリを Actions artifacts として 7 日間保存します。
 - 2026-12-13：iOS CI で trunk specs が古く `OrderedSet (~> 6.0.3)` を解決できなかったため、ビルド前の処理を `pod install --repo-update` に変更し、修正後の Platform builds で Windows、Android APK、iOS 未署名アプリを再生成します。
 

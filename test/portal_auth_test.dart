@@ -228,12 +228,28 @@ void main() {
       },
     );
 
+    test('sets the exact silent-login flag the credential listener reads', () {
+      // The listener in portal_web_view.dart checks window.__melosSilentLogin
+      // (double underscore). Setting any other name lets an automatic submit
+      // be captured as a manual one.
+      expect(
+        portalLoginSubmitFunctionBody,
+        contains('window.__melosSilentLogin = true'),
+      );
+      expect(
+        portalLoginSubmitFunctionBody,
+        isNot(contains('window._melosSilentLogin = true')),
+      );
+    });
+
     test(
-      'waits for the flow execution key and fills fields like a real user',
+      'waits for the login form and fills fields like a real user',
       () {
+        // _flowExecutionKey lives in TopForm, not the login form, and
+        // loadPortletPost never reads it: the script must not wait on it.
         expect(
           portalLoginSubmitFunctionBody,
-          contains('input[name="_flowExecutionKey"]'),
+          isNot(contains('_flowExecutionKey')),
         );
         expect(portalLoginSubmitFunctionBody, contains('Date.now() + 10000'));
         expect(

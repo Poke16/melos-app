@@ -120,17 +120,24 @@ PortalPageState portalPageStateFromHtml(String html) {
 }
 
 /// 门户登录表单提交脚本（静默登录与手动登录共用，唯一来源）。
-/// 实测真实门户登录页：表单 id 为 wf_PTW0000011_20120827233559-form，
-/// method=post，onSubmit="return send();"，提交按钮是
+/// 2026-12-15 对真实门户登录页 DOM 逐项核对：表单 id 为
+/// wf_PTW0000011_20120827233559-form，method=post，onSubmit="return send();"，
+/// 字段为 input[name="userName"]（id=userNameInput）与
+/// input[name="password"]（id=passwordInput），提交按钮是
 /// <button type="submit" tabindex="3">ログイン</button>，无 name、无 id；
 /// 旧代码只认 input[type="submit"][name="login"]，永远命不中。
-/// send() 是门户框架的 AJAX（序列化表单后 loadPortletPost），
-/// 禁止手工拼 POST，必须让页面自己的 send() 流程跑完。
-/// 轮询等表单出现且 hidden _flowExecutionKey 被页面 JS 填为非空（约10秒），
-/// 用原生 value setter 填 userName/password 并派发 input/change 事件，
-/// 再点击表单内真实的 button[type="submit"]，兜底任意 [type="submit"]，
-/// 再兜底 form.requestSubmit()。_eventId/_flowExecutionKey 由页面 JS 运行时填充，
-/// 本脚本不手工设置它们，只等待 _flowExecutionKey。
+/// send() 是门户框架的 AJAX（打开 now login... 对话框后以表单 id 调
+/// loadPortletPost），禁止手工拼 POST，必须让页面自己的 send() 流程跑完。
+/// hidden _eventId/_flowExecutionKey 不在登录表单内、而在 TopForm 中，
+/// 且 portal_main.js 的 loadPortletPost 并不引用它们——本脚本不等待、
+/// 也不设置这两个字段（1.4.1 曾在登录表单内等 _flowExecutionKey，
+/// 该字段根本不在此表单中，等待恒为空转，已删除）。
+/// 轮询等登录表单出现（约10秒），用原生 value setter 填
+/// userName/password 并派发 input/change 事件，再点击表单内真实的
+/// button[type="submit"]，兜底任意 [type="submit"]，再兜底
+/// form.requestSubmit()。提交前置位 window.__melosSilentLogin，
+/// 名称必须与 portal_web_view.dart 中凭证捕获监听器读取的
+/// __melosSilentLogin 完全一致，否则自动提交会被误捕为手动提交。
 /// 该字符串是 callAsyncJavaScript 的 functionBody，username/password 由 arguments 传入。
 const String portalLoginSubmitFunctionBody = r'''
   const findLoginForm = () => {
@@ -140,15 +147,13 @@ const String portalLoginSubmitFunctionBody = r'''
   };
   const deadline = Date.now() + 10000;
   let form = findLoginForm();
-  while (form == null || (form.querySelector('input[name="_flowExecutionKey"]') != null && form.querySelector('input[name="_flowExecutionKey"]').value === '')) {
+  while (form == null) {
     if (Date.now() >= deadline) break;
     await new Promise((resolve) => setTimeout(resolve, 200));
     form = findLoginForm();
   }
   if (!username.trim() || !password.trim()) return {error: 'credentials_missing'};
   if (form == null) return {error: 'login_form_missing'};
-  const flowKey = form.querySelector('input[name="_flowExecutionKey"]');
-  if (flowKey != null && flowKey.value === '') return {error: 'flow_execution_key_missing'};
   const setNativeValue = (input, value) => {
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
     setter.call(input, value);
@@ -160,7 +165,7 @@ const String portalLoginSubmitFunctionBody = r'''
   if (usernameInput == null || passwordInput == null) return {error: 'login_form_missing'};
   setNativeValue(usernameInput, username);
   setNativeValue(passwordInput, password);
-  window._melosSilentLogin = true;
+  window.__melosSilentLogin = true;
   const submitter = form.querySelector('button[type="submit"]') || form.querySelector('[type="submit"]');
   if (submitter != null) {
     setTimeout(() => submitter.click(), 30);

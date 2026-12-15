@@ -1,10 +1,15 @@
 # 更新日志
 
 ## 已知问题
-- Windows 端门户页显示过曝，疑似 WebView2/HDR 渲染链，待观察。
+- Windows 端门户页显示过曝：机理已查明——Windows 插件经 Windows.Graphics.Capture 把 WebView2 画面抓成纹理再合成，HDR 桌面下抓到的是 FP16 scRGB 帧，朴素转 BGRA8 时约 40% 线性亮度以上会被直接截成纯白（同抓取栈的已知问题），且 HDR 截图本身也会过曝。插件侧的色调映射修复不在本仓库可控范围内；候选方案：经 WebViewEnvironmentSettings.additionalBrowserArguments 传 --force-color-profile=srgb（已在本应用实际解析的 flutter_inappwebview_windows 0.6.0 源码里核实该参数会被转发给 WebView2 环境，剩实机效果验证），或升级 flutter_inappwebview 到 6.2.x 线（Windows 实现与 WebView2 SDK 大幅更新）。两者都必须在真实 Windows 机器上验证后才能发布，本轮未盲改。
+
+## 2026-12-15（第二轮：登录修复自验订正，1.4.2+8）
+- 订正 1.4.1 的标志名笔误（真 bug）：提交脚本置位的是 window._melosSilentLogin，而凭证捕获监听器与观察者读的是 window.__melosSilentLogin（双下划线），导致每次自动提交都被误捕为「用户在门户页手动提交」——静默登录一旦失败会被误判为手动登录失败（弹错横幅、失败原因记为 login_failed 而非 silent_login_failed），且 _silentLoginInProgress 不复位、该 WebView 生命周期内静默登录被卡死。已统一为 __melosSilentLogin，并加回归测试。证据：用真实门户登录页 DOM 在 jsdom 里跑出货的提交脚本原文，修复前 13 项检查中标志项失败且自动提交被误捕，修复后 13/13 通过。
+- 删除无效的 _flowExecutionKey 等待：2026-12-15 对真实门户 DOM 核对，该 hidden 字段在 TopForm 里、不在登录表单内，1.4.1 在登录表单内等它非空恒为空转；且 portal_main.js 的 loadPortletPost 根本不引用该字段。提交脚本现只轮询等登录表单出现（约 10 秒）。上一条 2026-12-15 记录中「等 _flowExecutionKey 被页面填为非空」的表述不实，一并订正。
+- 移除门户页 WebView 外层的 IgnorePointer：可见门户页此前完全收不到触摸，登录失败横幅让用户「在门户页确认输入内容、手动重试」却根本点不动，是死路；移除后手动兜底恢复可用。
 
 ## 2026-12-15
-- 修复门户登录提交：提交 JS 改为模拟真人——轮询等登录表单出现且 hidden _flowExecutionKey 被页面填为非空（约 10 秒超时），用原生 value setter 填 userName/password 并派发 input/change 事件，再点击表单内真实的 button[type="submit"]（兜底任意 [type="submit"]，再兜底 form.requestSubmit()），不再拼手工 POST，让页面自己的 send() 流程跑完；旧代码只认 input[type="submit"][name="login"]，真实按钮是无 name、无 id 的 button，永远命不中。
+- 修复门户登录提交：提交 JS 改为模拟真人——轮询等登录表单出现（约 10 秒超时），用原生 value setter 填 userName/password 并派发 input/change 事件，再点击表单内真实的 button[type="submit"]（兜底任意 [type="submit"]，再兜底 form.requestSubmit()），不再拼手工 POST，让页面自己的 send() 流程跑完；旧代码只认 input[type="submit"][name="login"]，真实按钮是无 name、无 id 的 button，永远命不中。
 - 静默登录与手动登录共用同一提交脚本（portalLoginSubmitFunctionBody），删除所有对 input[type="submit"][name="login"] 的假设。
 - 并发互斥：门户页手动登录进行中时，后台 headless 静默登录不启动/不推进，反之亦然（PortalLoginMutex）。
 - 失败可见：登录失败原因除 debugPrint 外存为状态，在门户登录页底部以小字显示最近一次失败原因。
