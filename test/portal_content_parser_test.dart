@@ -74,6 +74,47 @@ void main() {
     );
   });
 
+  test(
+    'prefers the explicit notice table over an earlier heuristic match',
+    () {
+      // 主文書（連結 HTML の前半）にある「日付＋タイトル」形の別表が
+      // 先に来ても、見出し明示の通知表（iframe 側）を取り違えない。
+      const concatenated = '''
+      <table>
+        <tr><td>2026/04/02</td><td>架空の別ポータル情報</td></tr>
+        <tr><td>2026/04/03</td><td>架空の別ポータル情報2</td></tr>
+      </table>
+      <table>
+        <thead><tr><th>掲示日</th><th>タイトル</th></tr></thead>
+        <tbody><tr><td>2026/04/01</td><td>架空の本物のお知らせ</td></tr></tbody>
+      </table>
+    ''';
+
+      final notices = const PortalNoticeParser().parse(concatenated);
+
+      expect(notices, hasLength(1));
+      expect(notices.single.title, '架空の本物のお知らせ');
+    },
+  );
+
+  test('falls through to a later valid table when the first candidate breaks', () {
+    const concatenated = '''
+      <table>
+        <thead><tr><th>掲示日</th><th>タイトル</th></tr></thead>
+        <tbody><tr><td>日付不明</td><td>架空の壊れた表</td></tr></tbody>
+      </table>
+      <table>
+        <thead><tr><th>掲示日</th><th>タイトル</th></tr></thead>
+        <tbody><tr><td>2026/04/01</td><td>架空の正常なお知らせ</td></tr></tbody>
+      </table>
+    ''';
+
+    final notices = const PortalNoticeParser().parse(concatenated);
+
+    expect(notices, hasLength(1));
+    expect(notices.single.title, '架空の正常なお知らせ');
+  });
+
   test('does not treat a page heading alone as parsed content', () {
     expect(
       () => const PortalContentParser().parse('<h1>架空ページ見出し</h1>'),

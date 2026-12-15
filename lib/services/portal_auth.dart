@@ -138,6 +138,11 @@ PortalPageState portalPageStateFromHtml(String html) {
 /// form.requestSubmit()。提交前置位 window.__melosSilentLogin，
 /// 名称必须与 portal_web_view.dart 中凭证捕获监听器读取的
 /// __melosSilentLogin 完全一致，否则自动提交会被误捕为手动提交。
+/// ボタンクリックは input/change の反映を待つため 30ms 遅らせるが、
+/// クリックを実際に発火させてから解決する Promise を返す。待機中に
+/// ページが再読み込みされてボタン／フォームが文書から外れた場合は
+/// {error: 'submit_target_detached'} を返し、クリックできていないのに
+/// ok と誤報しない（旧実装は即時 {ok: true} を返していた）。
 /// 该字符串是 callAsyncJavaScript 的 functionBody，username/password 由 arguments 传入。
 const String portalLoginSubmitFunctionBody = r'''
   const findLoginForm = () => {
@@ -168,8 +173,16 @@ const String portalLoginSubmitFunctionBody = r'''
   window.__melosSilentLogin = true;
   const submitter = form.querySelector('button[type="submit"]') || form.querySelector('[type="submit"]');
   if (submitter != null) {
-    setTimeout(() => submitter.click(), 30);
-    return {ok: true};
+    return await new Promise((resolve) => {
+      setTimeout(() => {
+        if (!submitter.isConnected || !form.isConnected) {
+          resolve({error: 'submit_target_detached'});
+          return;
+        }
+        submitter.click();
+        resolve({ok: true});
+      }, 30);
+    });
   }
   if (typeof form.requestSubmit === 'function') {
     form.requestSubmit();
@@ -230,6 +243,25 @@ abstract interface class PortalSessionCleaner {
   Future<void> clear();
 }
 
+/// Web Storage の全消去を試みる。プラットフォーム側が未実装の場合は
+/// [UnimplementedError] を飲み込む（それ以外の失敗は伝播させる）。
+///
+/// flutter_inappwebview_windows 0.6.0 は WebStorageManager.deleteAllData
+/// を実装していない（Dart 側 override が無く、ネイティブ側にも
+/// チャネルハンドラが無いことを 2026-12-15 にプラグインソースで確認）。
+/// セッションそのものは cookie 側にあり、cookie は呼び出し側で先に
+/// 削除されるため、未実装プラットフォームでは Web Storage の残留だけが
+/// 既知の制限として残る。プラグインが実装した時点で自動的に効く。
+Future<void> tryClearWebStorageData(
+  Future<void> Function() deleteAllData,
+) async {
+  try {
+    await deleteAllData();
+  } on UnimplementedError {
+    // Unsupported on this platform's plugin build: nothing else to do.
+  }
+}
+
 class WebViewPortalSessionCleaner implements PortalSessionCleaner {
   const WebViewPortalSessionCleaner();
 
@@ -239,11 +271,10 @@ class WebViewPortalSessionCleaner implements PortalSessionCleaner {
     if (!cookiesDeleted) {
       throw StateError('Unable to clear portal cookies.');
     }
-    if (!kIsWeb &&
-        (defaultTargetPlatform == TargetPlatform.android ||
-            defaultTargetPlatform == TargetPlatform.iOS ||
-            defaultTargetPlatform == TargetPlatform.macOS)) {
-      await WebStorageManager().deleteAllData();
+    if (!kIsWeb) {
+      await tryClearWebStorageData(
+        () => WebStorageManager().deleteAllData(),
+      );
     }
   }
 }

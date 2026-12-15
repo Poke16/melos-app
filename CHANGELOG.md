@@ -1,7 +1,18 @@
 # 更新日志
 
 ## 已知问题
-- Windows 端门户页显示过曝：机理已查明——Windows 插件经 Windows.Graphics.Capture 把 WebView2 画面抓成纹理再合成，HDR 桌面下抓到的是 FP16 scRGB 帧，朴素转 BGRA8 时约 40% 线性亮度以上会被直接截成纯白（同抓取栈的已知问题），且 HDR 截图本身也会过曝。插件侧的色调映射修复不在本仓库可控范围内；候选方案：经 WebViewEnvironmentSettings.additionalBrowserArguments 传 --force-color-profile=srgb（已在本应用实际解析的 flutter_inappwebview_windows 0.6.0 源码里核实该参数会被转发给 WebView2 环境，剩实机效果验证），或升级 flutter_inappwebview 到 6.2.x 线（Windows 实现与 WebView2 SDK 大幅更新）。两者都必须在真实 Windows 机器上验证后才能发布，本轮未盲改。
+- Windows 端门户页显示过曝：机理已查明——Windows 插件经 Windows.Graphics.Capture 把 WebView2 画面抓成纹理再合成，HDR 桌面下抓到的是 FP16 scRGB 帧，朴素转 BGRA8 时约 40% 线性亮度以上会被直接截成纯白（同抓取栈的已知问题），且 HDR 截图本身也会过曝。插件侧的色调映射修复不在本仓库可控范围内；候选方案：经 WebViewEnvironmentSettings.additionalBrowserArguments 传 --force-color-profile=srgb（已在本应用实际解析的 flutter_inappwebview_windows 0.6.0 源码里核实该参数会被转发给 WebView2 环境，剩实机效果验证），或升级 flutter_inappwebview 到 6.2.x 线（Windows 实现与 WebView2 SDK 大幅更新）。两者都必须在真实 Windows 机器上验证后才能发布，未盲改（2026-12-15 第三轮复核后维持此决定：改 WebView 环境创建时机有影响 cookie/存储目录的风险，不做成默认开启；也不做默认关闭的开关——关着等于没修）。
+- Windows 端登出后 Web Storage 可能残留：会话本身在 cookie 里，登出时 cookie 在全平台都删除（Windows 插件原生实现已核实）；但 flutter_inappwebview_windows 0.6.0 没有实现 WebStorageManager.deleteAllData（Dart 侧无 override、原生侧无通道处理器，2026-12-15 查插件源码确认），localStorage 等 Web Storage 在 Windows 上清不掉。1.4.3 起登出改为全平台都尝试清 Web Storage、未实现平台容忍 UnimplementedError，插件将来实现后自动生效；残留风险在此之前仍在（仅本地数据残留，服务端会话已随 cookie 删除终止）。
+
+## 2026-12-15（第三轮：自测报告 §3 隐患清单处理，1.4.3+9）
+- 休講・補講日期跨年推断（§3-3）：年省略的「M/D」「M月D日」以前一律用当前年份，12 月抓到的翌年 1 月补讲（如实存的 2027-01-05 补讲）会被读成当年 1 月（过去）而从差分里漏掉。改为在前年/当年/翌年三个候选里取离今天最近的一天（同距离取未来侧），并加回归测试（12 月→翌年 1 月、1 月→前年 12 月、3 月→同年 4 月）。
+- 通知解析选表（§3-4）：抓取 HTML 是主文档＋目标 iframe 拼接，旧实现按文档顺序取第一张「日期+标题」结构命中的表，主页面的信息 portlet 表先命中就会抓错表且不报错。改为收集全部候选表：显式日期/标题表头的表优先于仅靠数据行形状推测的表、同级取文档靠后（目标 iframe 侧）的一张，逐个尝试、第一个能完整解析的才采用，全部失败才报错。休講解析的表头表选择做了同样的同类修正（优先完整解析的表）。
+- 课表时限表头格式（§3-5）：`CourseScheduleParser` 以前只认「N限」开头，「第N限」「N時限」「第N時限」或全角数字「１限」都会整表解析失败。已放宽表头识别（WebView 侧的目标表探针正则同步放宽）；教室信息仍不解析（真实单元格本就不含教室，维持 room=null 不猜测）。
+- 提交脚本时序（§3-7）：点提交按钮前的 30ms 延迟期间若页面重载，旧脚本已先返回 {ok:true}，点击会静默丢失。改为点击真正派发后才 resolve，按钮/表单已脱离文档时返回 {error: 'submit_target_detached'} 走失败处理。改后脚本已在 jsdom 里对真实门户登录页 HTML 复验（填值、标志位、真实按钮点击、脱离报错、空凭证拒绝共 8 项全过）。
+- 凭证捕获抢锁（§3-8）：手动提交捕获时互斥锁被另一实例持有，旧代码忽略 `_acquireLoginLock()` 的 false 仍置「手动登录等待」。改为只有抢到锁才进入手动等待追踪；抢不到时置保存专用的未追踪标志（认证成功仍保存凭证、失败仍按手动失败提示，但不碰锁的取得/释放），并留诊断日志。
+- 登出清 Web Storage（§3-6）：见「已知问题」新增条目。`WebViewPortalSessionCleaner` 改为全平台尝试 `deleteAllData()` 并容忍未实现（抽出 `tryClearWebStorageData` 并加测试：成功透传、UnimplementedError 吞掉、其他异常照常抛出）。
+- 未改：过曝（见已知问题，维持不盲改决定）；休講/通知/课表的真实登录后 DOM 格式仍未验证（本轮环境无法操作云端浏览器抓登录后页面，解析器已按防御式选表与格式放宽处理，真实格式核对仍待真机登录验证轮次）。
+- 测试增至 174 个（新增 11 个：休講跨年 3 + 休講多表选择 1、通知选表 2、课表表头格式 1、提交脚本时序断言 1、Web Storage 清理 3）；flutter analyze 干净。版本升至 1.4.3+9。
 
 ## 2026-12-15（第二轮：登录修复自验订正，1.4.2+8）
 - 订正 1.4.1 的标志名笔误（真 bug）：提交脚本置位的是 window._melosSilentLogin，而凭证捕获监听器与观察者读的是 window.__melosSilentLogin（双下划线），导致每次自动提交都被误捕为「用户在门户页手动提交」——静默登录一旦失败会被误判为手动登录失败（弹错横幅、失败原因记为 login_failed 而非 silent_login_failed），且 _silentLoginInProgress 不复位、该 WebView 生命周期内静默登录被卡死。已统一为 __melosSilentLogin，并加回归测试。证据：用真实门户登录页 DOM 在 jsdom 里跑出货的提交脚本原文，修复前 13 项检查中标志项失败且自动提交被误捕，修复后 13/13 通过。

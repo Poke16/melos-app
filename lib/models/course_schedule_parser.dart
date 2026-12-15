@@ -153,7 +153,18 @@ class CourseScheduleParser {
   }
 
   int? _periodNumber(String value) {
-    final match = RegExp(r'^\s*([1-5])\s*限').firstMatch(value);
+    // 「1限」のほか「第1限」「1時限」「第1時限」、全角数字「１限」も
+    // 受ける。以前は「N限」始まりしか認めず、表記が違えば表全体の
+    // 解析が失敗していた。
+    final normalized = value
+        .replaceAll(RegExp(r'\s+'), '')
+        .replaceAllMapped(
+          RegExp(r'[０-９]'),
+          (match) => String.fromCharCode(
+            match.group(0)!.codeUnitAt(0) - 0xFEE0,
+          ),
+        );
+    final match = RegExp(r'^第?([1-5])時?限').firstMatch(normalized);
     return match == null ? null : int.parse(match.group(1)!);
   }
 

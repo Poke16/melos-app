@@ -269,6 +269,43 @@ void main() {
       expect(portalLoginSubmitFunctionBody, isNot(contains('fetch(')));
       expect(portalLoginSubmitFunctionBody, isNot(contains('XMLHttpRequest')));
     });
+
+    test('reports ok only after the click actually fires', () {
+      // The click is deferred 30ms for input/change to settle, but the
+      // script must not claim success before firing it, and a page reload
+      // inside that window must surface as an error, not a silent ok.
+      expect(portalLoginSubmitFunctionBody, contains('submit_target_detached'));
+      expect(portalLoginSubmitFunctionBody, contains('isConnected'));
+      expect(
+        portalLoginSubmitFunctionBody,
+        isNot(contains('setTimeout(() => submitter.click(), 30);\n    return')),
+      );
+    });
+  });
+
+  group('tryClearWebStorageData', () {
+    test('runs the deletion when the platform implements it', () async {
+      var called = false;
+      await tryClearWebStorageData(() async {
+        called = true;
+      });
+      expect(called, isTrue);
+    });
+
+    test('swallows UnimplementedError from unsupported platforms', () async {
+      await tryClearWebStorageData(() async {
+        throw UnimplementedError('not implemented on this platform');
+      });
+    });
+
+    test('propagates real failures', () async {
+      await expectLater(
+        tryClearWebStorageData(() async {
+          throw StateError('boom');
+        }),
+        throwsA(isA<StateError>()),
+      );
+    });
   });
 
   group('PortalLoginMutex', () {

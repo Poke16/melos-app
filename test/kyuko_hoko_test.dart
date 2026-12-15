@@ -114,6 +114,66 @@ void main() {
       expect(result.entries[2].date, DateTime(2026, 12, 17));
       expect(result.entries[3].date, DateTime(2026, 12, 18));
     });
+
+    test('年省略の日付：12月取得の翌年1月の補講を当年1月に化けさせない', () {
+      // 実在するケース：2026-12 中旬に取得した 2027-01-05 の補講。
+      const html = '''
+<html><body>
+<table data-kyuko>
+  <tr data-date="1/5" data-period="5" data-course="市民生活とビジネス" data-kind="補講"></tr>
+  <tr data-date="1月12日" data-period="1" data-course="数学" data-kind="休講"></tr>
+  <tr data-date="12/20" data-period="2" data-course="英語" data-kind="補講"></tr>
+</table>
+</body></html>
+''';
+      final result = parseKyukoHoko(html, now: DateTime(2026, 12, 14));
+      expect(result.isComplete, isTrue);
+      expect(result.entries[0].date, DateTime(2027, 1, 5));
+      expect(result.entries[1].date, DateTime(2027, 1, 12));
+      expect(result.entries[2].date, DateTime(2026, 12, 20));
+    });
+
+    test('年省略の日付：1月取得の前年12月の休講を翌年12月に化けさせない', () {
+      const html = '''
+<html><body>
+<table data-kyuko>
+  <tr data-date="12/20" data-period="2" data-course="英語" data-kind="休講"></tr>
+</table>
+</body></html>
+''';
+      final result = parseKyukoHoko(html, now: DateTime(2027, 1, 10));
+      expect(result.entries.single.date, DateTime(2026, 12, 20));
+    });
+
+    test('年省略の日付：3月取得の4月の補講は同年4月として読む', () {
+      const html = '''
+<html><body>
+<table data-kyuko>
+  <tr data-date="4/5" data-period="1" data-course="数学" data-kind="補講"></tr>
+</table>
+</body></html>
+''';
+      final result = parseKyukoHoko(html, now: DateTime(2027, 3, 20));
+      expect(result.entries.single.date, DateTime(2027, 4, 5));
+    });
+
+    test('見出し表が複数ある場合：完全に解析できる表を優先する', () {
+      const html = '''
+<html><body>
+<table>
+  <tr><th>日付</th><th>時限</th><th>科目</th><th>区分</th></tr>
+  <tr><td>12/15</td><td>1限</td><td>数学</td><td>不明な区分</td></tr>
+</table>
+<table>
+  <tr><th>日付</th><th>時限</th><th>科目</th><th>区分</th></tr>
+  <tr><td>12/16</td><td>2限</td><td>英語</td><td>補講</td></tr>
+</table>
+</body></html>
+''';
+      final result = parseKyukoHoko(html, now: now);
+      expect(result.isComplete, isTrue);
+      expect(result.entries.single.courseName, '英語');
+    });
   });
 
   group('KyukoEntry', () {

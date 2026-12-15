@@ -112,6 +112,25 @@ void main() {
     },
   );
 
+  test('accepts 第N限, N時限 and full-width period headings', () {
+    String page(String heading) => '''
+        <label><input type="radio" value="前期" checked>前期</label>
+        <table>
+          <tr><th>時限</th><th>月</th><th>火</th><th>水</th><th>木</th><th>金</th><th>土</th></tr>
+          <tr><th>$heading</th><td>12345<br>架空科目<br>架空担当教員</td>
+            <td>未登録</td><td>未登録</td><td>未登録</td><td>未登録</td><td>未登録</td></tr>
+        </table>
+      ''';
+
+    for (final heading in ['第1限', '1時限', '第2時限', '１限', '２限']) {
+      final courses = parser.parse(page(heading));
+      expect(courses, hasLength(1), reason: heading);
+      expect(courses.single.name, '架空科目', reason: heading);
+    }
+    expect(parser.parse(page('第2時限')).single.period, 2);
+    expect(parser.parse(page('２限')).single.period, 2);
+  });
+
   test('uses the academic term implied by the current date', () {
     expect(academicTermForDate(DateTime(2026, 4)), AcademicTerm.first);
     expect(academicTermForDate(DateTime(2026, 9)), AcademicTerm.first);

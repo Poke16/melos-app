@@ -128,7 +128,6 @@ class KyukoParseResult {
 /// 同じ documented format であり、実機ログイン検証で確認する必要がある。
 KyukoParseResult parseKyukoHoko(String html, {required DateTime now}) {
   final document = html_parser.parse(html);
-  final yearHint = now.year;
   final marked = document.querySelectorAll('[data-kyuko]');
   if (marked.isNotEmpty) {
     final entries = <KyukoEntry>[];
@@ -139,7 +138,7 @@ KyukoParseResult parseKyukoHoko(String html, {required DateTime now}) {
           : container.querySelectorAll('tr');
       for (final row in rows) {
         if (row.querySelector('th') != null) continue;
-        final entry = _entryFromAttributes(row.attributes, yearHint: yearHint);
+        final entry = _entryFromAttributes(row.attributes, now: now);
         if (entry == null) {
           skipped++;
         } else {
@@ -153,17 +152,27 @@ KyukoParseResult parseKyukoHoko(String html, {required DateTime now}) {
       skippedRows: skipped,
     );
   }
+  // 見出しで列を特定できる表が複数ある場合（主文書＋iframe を連結した
+  // HTML では起こりうる）、完全に解析できた表を優先する。同点では
+  // 文書の後方（＝対象 iframe 側）を優先し、どれも完全でなければ
+  // 最初の候補の結果（未完全）を返す。
+  KyukoParseResult? firstCandidate;
+  KyukoParseResult? bestComplete;
   for (final table in document.querySelectorAll('table')) {
     final columns = _headerColumns(table);
     if (columns == null) continue;
-    return _parseHeaderTable(table, columns, yearHint: yearHint);
+    final result = _parseHeaderTable(table, columns, now: now);
+    firstCandidate ??= result;
+    if (result.isComplete) bestComplete = result;
   }
+  if (bestComplete != null) return bestComplete;
+  if (firstCandidate != null) return firstCandidate;
   return const KyukoParseResult(entries: [], isComplete: false, skippedRows: 0);
 }
 
 KyukoEntry? _entryFromAttributes(
   Map<Object, String> attrs, {
-  required int yearHint,
+  required DateTime now,
 }) {
   final dateRaw = attrs['data-date'];
   final periodRaw = attrs['data-period'];
@@ -175,7 +184,7 @@ KyukoEntry? _entryFromAttributes(
       kindRaw == null) {
     return null;
   }
-  final date = _parseDate(dateRaw, yearHint: yearHint);
+  final date = _parseDate(dateRaw, now: now);
   final period = _parsePeriod(periodRaw);
   final courseName = courseRaw.trim();
   final kind = _parseKind(kindRaw);
@@ -191,7 +200,7 @@ KyukoEntry? _entryFromAttributes(
   );
 }
 
-DateTime? _parseDate(String raw, {required int yearHint}) {
+DateTime? _parseDate(String raw, {required DateTime now}) {
   final text = raw
       .replaceAll(RegExp(r'\s+'), '')
       .replaceAll(RegExp(r'[（(][^）)]*[）)]'), '');
@@ -205,13 +214,36 @@ DateTime? _parseDate(String raw, {required int yearHint}) {
   }
   final md = RegExp(r'^(\d{1,2})/(\d{1,2})$').firstMatch(text);
   if (md != null) {
-    return _validDate(yearHint, int.parse(md[1]!), int.parse(md[2]!));
+    return _inferMonthDay(now, int.parse(md[1]!), int.parse(md[2]!));
   }
   final jp = RegExp(r'^(\d{1,2})月(\d{1,2})日$').firstMatch(text);
   if (jp != null) {
-    return _validDate(yearHint, int.parse(jp[1]!), int.parse(jp[2]!));
+    return _inferMonthDay(now, int.parse(jp[1]!), int.parse(jp[2]!));
   }
   return null;
+}
+
+/// 年が省略された「M/D」「M月D日」の年を推定する。
+///
+/// 以前は常に [now] の年を使っていたため、12 月に取得した翌年 1 月の
+/// 補講（例：2027-01-05 の補講）が当年 1 月（過去）に化けて差分から
+/// 漏れていた。候補年（前年・当年・翌年）の中から、今日に最も近い
+/// 日付を選ぶ。同距離なら未来側を選ぶ（休講・補講は今後の予定が主）。
+DateTime? _inferMonthDay(DateTime now, int month, int day) {
+  final today = DateTime(now.year, now.month, now.day);
+  DateTime? best;
+  var bestDistance = 1 << 62;
+  for (final year in [now.year - 1, now.year, now.year + 1]) {
+    final candidate = _validDate(year, month, day);
+    if (candidate == null) continue;
+    final distance = candidate.difference(today).inDays;
+    final abs = distance.abs();
+    if (abs < bestDistance || (abs == bestDistance && distance > 0)) {
+      best = candidate;
+      bestDistance = abs;
+    }
+  }
+  return best;
 }
 
 DateTime? _validDate(int year, int month, int day) {
@@ -301,7 +333,7 @@ Map<String, int>? _headerColumns(Element table) {
 KyukoParseResult _parseHeaderTable(
   Element table,
   Map<String, int> columns, {
-  required int yearHint,
+  required DateTime now,
 }) {
   final entries = <KyukoEntry>[];
   var skipped = 0;
@@ -313,7 +345,7 @@ KyukoParseResult _parseHeaderTable(
     }
     final cells = row.querySelectorAll('td, th');
     if (cells.isEmpty) continue;
-    final entry = _entryFromCells(cells, columns, yearHint: yearHint);
+    final entry = _entryFromCells(cells, columns, now: now);
     if (entry == null) {
       skipped++;
     } else {
@@ -330,7 +362,7 @@ KyukoParseResult _parseHeaderTable(
 KyukoEntry? _entryFromCells(
   List<Element> cells,
   Map<String, int> columns, {
-  required int yearHint,
+  required DateTime now,
 }) {
   String? cell(int? index) {
     if (index == null || index >= cells.length) return null;
@@ -347,7 +379,7 @@ KyukoEntry? _entryFromCells(
       kindRaw == null) {
     return null;
   }
-  final date = _parseDate(dateRaw, yearHint: yearHint);
+  final date = _parseDate(dateRaw, now: now);
   final period = _parsePeriod(periodRaw);
   final courseName = courseRaw.trim();
   final kind = _parseKind(kindRaw);

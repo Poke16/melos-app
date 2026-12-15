@@ -88,6 +88,11 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
   HeadlessInAppWebView? _headlessWebView;
   PortalCredentials? _pendingCredentials;
   bool _awaitingManualLogin = false;
+
+  /// 手動送信を捕捉したが、ログインロックは別インスタンスが保持して
+  /// いた場合に立つ。資格情報の保存（認証成功時）は行うが、ロックの
+  /// 取得・解放には一切関与しない。
+  bool _manualSubmitUntracked = false;
   bool _submitPendingCredentials = false;
   bool _silentLoginInProgress = false;
   String? _lastLoginFailureReason;
@@ -369,8 +374,18 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
       username: username,
       password: password,
     );
-    _awaitingManualLogin = true;
-    _acquireLoginLock();
+    // ロックが取れた場合だけ「手動ログイン待ち」として追跡する。
+    // 別インスタンスが保持中なら戻り値を握りつぶさず、保存専用の
+    // 未追跡フラグに切り替える（以前は取得結果を無視していた）。
+    if (_acquireLoginLock()) {
+      _awaitingManualLogin = true;
+    } else {
+      _manualSubmitUntracked = true;
+      _logDiagnostic(
+        'manual submit captured while another login holds the lock',
+        url: url,
+      );
+    }
     _submitPendingCredentials = false;
     return true;
   }
@@ -409,6 +424,7 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
         final pending = _pendingCredentials;
         _pendingCredentials = null;
         _awaitingManualLogin = false;
+        _manualSubmitUntracked = false;
         _submitPendingCredentials = false;
         if (pending != null) {
           widget.onCredentialsAuthenticated?.call(pending);
@@ -443,8 +459,9 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
           await _submitCredentials(_pendingCredentials!);
           return null;
         }
-        if (_awaitingManualLogin) {
+        if (_awaitingManualLogin || _manualSubmitUntracked) {
           _awaitingManualLogin = false;
+          _manualSubmitUntracked = false;
           _pendingCredentials = null;
           _submitPendingCredentials = false;
           await _resetSilentLoginFlag();
@@ -594,6 +611,7 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     }
     _pendingCredentials = null;
     _awaitingManualLogin = false;
+    _manualSubmitUntracked = false;
     _submitPendingCredentials = false;
     if (mounted) {
       _showMessage(
@@ -904,7 +922,7 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
               });
               const hasPeriods = rows.some((row) =>
                 Array.from(row.querySelectorAll('th')).some((cell) =>
-                  /^[1-5]限/.test(normalize(cell.innerText || ''))
+                  /^第?[1-5]時?限/.test(normalize(cell.innerText || ''))
                 )
               );
               return hasWeekdays && hasPeriods;

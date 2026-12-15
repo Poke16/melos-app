@@ -102,61 +102,98 @@ class PortalNoticeParser {
 
   List<PortalNotice> parse(String html) {
     final document = html_parser.parse(html);
-    for (final table in document.querySelectorAll('table')) {
-      final rows = table.querySelectorAll('tr');
-      if (rows.isEmpty) continue;
-      final headerCells = _texts(_cells(rows.first));
-      var dateIndex = _headerIndex(headerCells, _isDateHeader);
-      var titleIndex = _headerIndex(headerCells, _isTitleHeader);
-      if (dateIndex == null || titleIndex == null) {
-        final hasDateTitleRow = rows.skip(1).any((row) {
-          final cells = _texts(_cells(row));
-          return cells.length >= 2 &&
-              _datePattern.hasMatch(cells.first) &&
-              cells[1].isNotEmpty;
-        });
-        if (hasDateTitleRow) {
-          dateIndex = 0;
-          titleIndex = 1;
-        }
+    // 取得 HTML は主文書＋対象 iframe の連結であり、主文書側の別表
+    // （情報ポータル等）が先に一致すると通知を取り違える。候補表を
+    // すべて集め、(1) 日付・タイトル見出しが明示された表を推測一致の
+    // 表より優先、(2) 同格では文書の後方（対象 iframe 側）を優先して
+    // 試し、行構造まで完全に解析できた最初の候補を採用する。
+    final candidates = <({int rank, int position, Element table})>[];
+    final tables = document.querySelectorAll('table');
+    for (var position = 0; position < tables.length; position++) {
+      final rank = _candidateRank(tables[position]);
+      if (rank != null) {
+        candidates.add((rank: rank, position: position, table: tables[position]));
       }
-      if (dateIndex == null || titleIndex == null) continue;
-
-      final notices = <PortalNotice>[];
-      for (final row in rows.skip(1)) {
-        final cells = _texts(_cells(row));
-        if (cells.isEmpty || cells.every((cell) => cell.isEmpty)) continue;
-        if (dateIndex >= cells.length || titleIndex >= cells.length) {
-          throw const PortalContentParseException(
-            'A notice row does not match the supported table structure.',
-          );
-        }
-        final date = cells[dateIndex];
-        final title = cells[titleIndex];
-        if (!_datePattern.hasMatch(date) || title.isEmpty) {
-          throw const PortalContentParseException(
-            'A notice is missing its date or title.',
-          );
-        }
-        final summary = <String>[];
-        for (var index = 0; index < cells.length; index++) {
-          if (index == dateIndex ||
-              index == titleIndex ||
-              (index < headerCells.length &&
-                  _isPersonalHeader(headerCells[index]))) {
-            continue;
-          }
-          if (cells[index].isNotEmpty) summary.add(cells[index]);
-        }
-        notices.add(
-          PortalNotice(title: title, date: date, summary: summary.join(' · ')),
-        );
-      }
-      return List.unmodifiable(notices);
     }
+    candidates.sort((a, b) {
+      final byRank = b.rank.compareTo(a.rank);
+      return byRank != 0 ? byRank : b.position.compareTo(a.position);
+    });
+    PortalContentParseException? failure;
+    for (final candidate in candidates) {
+      try {
+        return _parseTable(candidate.table);
+      } on PortalContentParseException catch (error) {
+        failure ??= error;
+      }
+    }
+    if (failure != null) throw failure;
     throw const PortalContentParseException(
       'No supported notice table was found.',
     );
+  }
+
+  /// 通知表らしさの格付け。2 = 先頭行に日付・タイトルの見出しが明示、
+  /// 1 = データ行が「日付＋タイトル」形に一致するだけの推測、
+  /// null = 候補外。
+  int? _candidateRank(Element table) {
+    final rows = table.querySelectorAll('tr');
+    if (rows.isEmpty) return null;
+    final headerCells = _texts(_cells(rows.first));
+    if (_headerIndex(headerCells, _isDateHeader) != null &&
+        _headerIndex(headerCells, _isTitleHeader) != null) {
+      return 2;
+    }
+    final hasDateTitleRow = rows.skip(1).any((row) {
+      final cells = _texts(_cells(row));
+      return cells.length >= 2 &&
+          _datePattern.hasMatch(cells.first) &&
+          cells[1].isNotEmpty;
+    });
+    return hasDateTitleRow ? 1 : null;
+  }
+
+  List<PortalNotice> _parseTable(Element table) {
+    final rows = table.querySelectorAll('tr');
+    final headerCells = _texts(_cells(rows.first));
+    var dateIndex = _headerIndex(headerCells, _isDateHeader);
+    var titleIndex = _headerIndex(headerCells, _isTitleHeader);
+    if (dateIndex == null || titleIndex == null) {
+      dateIndex = 0;
+      titleIndex = 1;
+    }
+
+    final notices = <PortalNotice>[];
+    for (final row in rows.skip(1)) {
+      final cells = _texts(_cells(row));
+      if (cells.isEmpty || cells.every((cell) => cell.isEmpty)) continue;
+      if (dateIndex >= cells.length || titleIndex >= cells.length) {
+        throw const PortalContentParseException(
+          'A notice row does not match the supported table structure.',
+        );
+      }
+      final date = cells[dateIndex];
+      final title = cells[titleIndex];
+      if (!_datePattern.hasMatch(date) || title.isEmpty) {
+        throw const PortalContentParseException(
+          'A notice is missing its date or title.',
+        );
+      }
+      final summary = <String>[];
+      for (var index = 0; index < cells.length; index++) {
+        if (index == dateIndex ||
+            index == titleIndex ||
+            (index < headerCells.length &&
+                _isPersonalHeader(headerCells[index]))) {
+          continue;
+        }
+        if (cells[index].isNotEmpty) summary.add(cells[index]);
+      }
+      notices.add(
+        PortalNotice(title: title, date: date, summary: summary.join(' · ')),
+      );
+    }
+    return List.unmodifiable(notices);
   }
 
   static final _datePattern = RegExp(r'^\d{4}[/-]\d{1,2}[/-]\d{1,2}');
