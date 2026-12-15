@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import 'portal_web_view_environment.dart';
+
 class PortalCredentials {
   const PortalCredentials({required this.username, required this.password});
 
@@ -132,63 +134,197 @@ PortalPageState portalPageStateFromHtml(String html) {
 /// 且 portal_main.js 的 loadPortletPost 并不引用它们——本脚本不等待、
 /// 也不设置这两个字段（1.4.1 曾在登录表单内等 _flowExecutionKey，
 /// 该字段根本不在此表单中，等待恒为空转，已删除）。
-/// 轮询等登录表单出现（约10秒），用原生 value setter 填
-/// userName/password 并派发 input/change 事件，再点击表单内真实的
-/// button[type="submit"]，兜底任意 [type="submit"]，再兜底
-/// form.requestSubmit()。提交前置位 window.__melosSilentLogin，
+///
+/// 1.4.4 真机实测（2026-12-15，用户 Windows 电脑）推翻了旧脚本的假设：
+/// 字段里明明有值（学号与密码圆点可见），门户却弹红字
+/// 「ユーザー名またはパスワードを入力してください」——门户在提交时
+/// 读到的字段是空的。旧脚本只在主文档里找第一张命中的表单、赋值后
+/// 30ms 直接点击，从不回读校验。本轮按三条防线重做：
+/// 1. 跨文档查找：主文档＋同源 iframe 文档（门户内容大量住在 iframe
+///    里，本仓其他脚本早已按此契约遍历），且优先「可见」的表单
+///    （字段有布局盒且未被 display/visibility 隐藏），避免填进同页
+///    另一张不可见的表单实例。
+/// 2. 全事件序列填充：focus → keydown/keypress → 原生 value setter →
+///    input → keyup → change → blur，让只认键盘/失焦事件的页面校验
+///    也能感知到输入（事件对象取自字段所属文档的 window，iframe 内
+///    同样成立）。
+/// 3. 回读校验：填完立即回读两字段的值必须与目标完全相等；不等就
+///    重新查找表单（页面重渲染可能已换掉节点）再填一次；点击前的
+///    最后一刻在活节点上再回读一次。值保不住就返回
+///    {error: 'values_not_retained'}，绝不点空表单——点空表单正是
+///    真机那次红字 alert 的成因。
+/// 提交前置位 __melosSilentLogin（主窗口与表单所在窗口都置位），
 /// 名称必须与 portal_web_view.dart 中凭证捕获监听器读取的
 /// __melosSilentLogin 完全一致，否则自动提交会被误捕为手动提交。
-/// ボタンクリックは input/change の反映を待つため 30ms 遅らせるが、
-/// クリックを実際に発火させてから解決する Promise を返す。待機中に
-/// ページが再読み込みされてボタン／フォームが文書から外れた場合は
-/// {error: 'submit_target_detached'} を返し、クリックできていないのに
-/// ok と誤報しない（旧実装は即時 {ok: true} を返していた）。
+/// 点击在回读通过后才派发并随即 resolve；等待期间表单/按钮脱离
+/// 文档则返回 {error: 'submit_target_detached'}，不假报成功。
 /// 该字符串是 callAsyncJavaScript 的 functionBody，username/password 由 arguments 传入。
 const String portalLoginSubmitFunctionBody = r'''
-  const findLoginForm = () => {
-    const named = document.querySelector('#wf_PTW0000011_20120827233559-form');
-    if (named != null && named.querySelector('input[name="userName"]') != null && named.querySelector('input[name="password"]') != null) return named;
-    return Array.from(document.forms).find((candidate) => candidate.querySelector('input[name="userName"]') != null && candidate.querySelector('input[name="password"]') != null) || null;
-  };
-  const deadline = Date.now() + 10000;
-  let form = findLoginForm();
-  while (form == null) {
-    if (Date.now() >= deadline) break;
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    form = findLoginForm();
-  }
-  if (!username.trim() || !password.trim()) return {error: 'credentials_missing'};
-  if (form == null) return {error: 'login_form_missing'};
-  const setNativeValue = (input, value) => {
-    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-    setter.call(input, value);
-    input.dispatchEvent(new Event('input', {bubbles: true}));
-    input.dispatchEvent(new Event('change', {bubbles: true}));
-  };
-  const usernameInput = form.querySelector('input[name="userName"]');
-  const passwordInput = form.querySelector('input[name="password"]');
-  if (usernameInput == null || passwordInput == null) return {error: 'login_form_missing'};
-  setNativeValue(usernameInput, username);
-  setNativeValue(passwordInput, password);
-  window.__melosSilentLogin = true;
-  const submitter = form.querySelector('button[type="submit"]') || form.querySelector('[type="submit"]');
-  if (submitter != null) {
-    return await new Promise((resolve) => {
-      setTimeout(() => {
-        if (!submitter.isConnected || !form.isConnected) {
-          resolve({error: 'submit_target_detached'});
-          return;
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const collectDocs = () => {
+    const docs = [];
+    const visit = (doc, win) => {
+      if (doc == null || docs.some((entry) => entry.doc === doc)) return;
+      docs.push({doc, win});
+      let frames = [];
+      try {
+        frames = Array.from(doc.querySelectorAll('iframe'));
+      } catch (ignored) {
+        frames = [];
+      }
+      for (const frame of frames) {
+        let frameDoc = null;
+        let frameWin = null;
+        try {
+          frameDoc = frame.contentDocument;
+          frameWin = frame.contentWindow;
+        } catch (ignored) {
+          frameDoc = null;
+          frameWin = null;
         }
+        if (frameDoc != null) visit(frameDoc, frameWin);
+      }
+    };
+    visit(document, window);
+    return docs;
+  };
+  const isVisibleField = (input) => {
+    if (input == null || input.getClientRects().length === 0) return false;
+    const view = input.ownerDocument.defaultView;
+    if (view == null) return true;
+    // display is not inherited: an input inside a display:none form
+    // still reports its own display as block, so walk the ancestors.
+    let node = input;
+    while (node != null && node !== input.ownerDocument.documentElement) {
+      const style = view.getComputedStyle(node);
+      if (style.display === 'none' || style.visibility === 'hidden') {
+        return false;
+      }
+      node = node.parentElement;
+    }
+    return true;
+  };
+  const findLoginForms = () => {
+    const found = [];
+    for (const entry of collectDocs()) {
+      const candidates = [];
+      const named = entry.doc.querySelector('#wf_PTW0000011_20120827233559-form');
+      if (named != null) candidates.push(named);
+      for (const form of Array.from(entry.doc.forms)) {
+        if (!candidates.includes(form)) candidates.push(form);
+      }
+      for (const form of candidates) {
+        const usernameInput = form.querySelector('input[name="userName"]');
+        const passwordInput = form.querySelector('input[name="password"]');
+        if (usernameInput == null || passwordInput == null) continue;
+        found.push({
+          form,
+          win: entry.win,
+          usernameInput,
+          passwordInput,
+          named: form.id === 'wf_PTW0000011_20120827233559-form',
+          visible: isVisibleField(usernameInput) && isVisibleField(passwordInput)
+        });
+      }
+    }
+    found.sort((a, b) =>
+      (Number(b.visible) - Number(a.visible)) ||
+      (Number(b.named) - Number(a.named)));
+    return found;
+  };
+  const setNativeValue = (input, value) => {
+    const view = input.ownerDocument.defaultView || window;
+    const setter = Object.getOwnPropertyDescriptor(view.HTMLInputElement.prototype, 'value').set;
+    setter.call(input, value);
+  };
+  const fillField = (input, value) => {
+    const view = input.ownerDocument.defaultView || window;
+    try {
+      input.focus({preventScroll: true});
+    } catch (ignored) {
+      input.focus();
+    }
+    input.dispatchEvent(new view.KeyboardEvent('keydown', {bubbles: true}));
+    input.dispatchEvent(new view.KeyboardEvent('keypress', {bubbles: true}));
+    setNativeValue(input, value);
+    input.dispatchEvent(new view.Event('input', {bubbles: true}));
+    input.dispatchEvent(new view.KeyboardEvent('keyup', {bubbles: true}));
+    input.dispatchEvent(new view.Event('change', {bubbles: true}));
+    input.dispatchEvent(new view.FocusEvent('blur', {bubbles: true}));
+    try {
+      input.blur();
+    } catch (ignored) {
+      // The blur event above already notified listeners.
+    }
+  };
+  const valuesHeld = (entry) =>
+    entry.usernameInput.value === username &&
+    entry.passwordInput.value === password;
+  const fillAndVerify = async (entry) => {
+    fillField(entry.usernameInput, username);
+    fillField(entry.passwordInput, password);
+    if (valuesHeld(entry) && entry.form.isConnected) return entry;
+    // The page may have replaced the form node while it was being
+    // filled (the portal re-renders its portlets); wait a beat, look
+    // the form up again and fill the live nodes once more.
+    await sleep(150);
+    const freshForms = findLoginForms();
+    const fresh = freshForms.find((candidate) => candidate.visible) ||
+      freshForms[0] || null;
+    if (fresh == null) return null;
+    if (!valuesHeld(fresh)) {
+      fillField(fresh.usernameInput, username);
+      fillField(fresh.passwordInput, password);
+    }
+    return valuesHeld(fresh) ? fresh : null;
+  };
+  if (!username.trim() || !password.trim()) return {error: 'credentials_missing'};
+  const deadline = Date.now() + 10000;
+  let target = null;
+  while (target == null) {
+    const forms = findLoginForms();
+    target = forms.find((entry) => entry.visible) || null;
+    if (target == null && Date.now() >= deadline) {
+      target = forms[0] || null;
+      break;
+    }
+    if (target == null) await sleep(200);
+  }
+  if (target == null) return {error: 'login_form_missing'};
+  const ready = await fillAndVerify(target);
+  if (ready == null) return {error: 'values_not_retained'};
+  window.__melosSilentLogin = true;
+  if (ready.win != null) ready.win.__melosSilentLogin = true;
+  const submitter = ready.form.querySelector('button[type="submit"]') ||
+    ready.form.querySelector('[type="submit"]');
+  return await new Promise((resolve) => {
+    setTimeout(() => {
+      if (!ready.form.isConnected ||
+          (submitter != null && !submitter.isConnected)) {
+        resolve({error: 'submit_target_detached'});
+        return;
+      }
+      // Final read-back on the live nodes: never click into a form
+      // whose values did not survive until the click — that is what
+      // made the portal answer 「ユーザー名またはパスワードを
+      // 入力してください」 on the real device.
+      if (!valuesHeld(ready)) {
+        resolve({error: 'values_not_retained'});
+        return;
+      }
+      if (submitter != null) {
         submitter.click();
         resolve({ok: true});
-      }, 30);
-    });
-  }
-  if (typeof form.requestSubmit === 'function') {
-    form.requestSubmit();
-    return {ok: true};
-  }
-  return {error: 'login_submitter_missing'};
+        return;
+      }
+      if (typeof ready.form.requestSubmit === 'function') {
+        ready.form.requestSubmit();
+        resolve({ok: true});
+        return;
+      }
+      resolve({error: 'login_submitter_missing'});
+    }, 30);
+  });
 ''';
 
 /// 门户登录的简单跨实例互斥锁。
@@ -267,14 +403,19 @@ class WebViewPortalSessionCleaner implements PortalSessionCleaner {
 
   @override
   Future<void> clear() async {
-    final cookiesDeleted = await CookieManager().deleteAllCookies();
+    // On Windows the portal WebViews run in the shared environment, so
+    // the cookie manager must target that same environment/profile —
+    // the default instance would clear a different profile and leave
+    // the portal session cookie behind.
+    final environment = await sharedPortalWebViewEnvironment();
+    final cookiesDeleted = await CookieManager.instance(
+      webViewEnvironment: environment,
+    ).deleteAllCookies();
     if (!cookiesDeleted) {
       throw StateError('Unable to clear portal cookies.');
     }
     if (!kIsWeb) {
-      await tryClearWebStorageData(
-        () => WebStorageManager().deleteAllData(),
-      );
+      await tryClearWebStorageData(() => WebStorageManager().deleteAllData());
     }
   }
 }

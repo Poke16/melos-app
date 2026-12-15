@@ -9,6 +9,7 @@ import '../models/portal_nav.dart';
 import '../models/week_grid.dart';
 import '../services/portal_auth.dart';
 import '../services/portal_navigation.dart';
+import '../services/portal_web_view_environment.dart';
 
 class PortalWebViewPage extends StatefulWidget {
   const PortalWebViewPage({
@@ -86,6 +87,14 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
   );
   InAppWebViewController? _controller;
   HeadlessInAppWebView? _headlessWebView;
+
+  /// The shared WebView environment (Windows only; null elsewhere).
+  /// Resolved before any WebView is created: the environment must
+  /// exist first so every WebView on the page — and every other
+  /// feature page — runs in the same browser profile and the portal
+  /// session survives from page to page.
+  WebViewEnvironment? _webViewEnvironment;
+  bool _environmentReady = false;
   PortalCredentials? _pendingCredentials;
   bool _awaitingManualLogin = false;
 
@@ -172,8 +181,20 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
       _backgroundSessionTimeout = Timer(const Duration(seconds: 30), () {
         if (!_authenticated) unawaited(_finishBackgroundSession());
       });
+    }
+    unawaited(_resolveEnvironment());
+  }
+
+  Future<void> _resolveEnvironment() async {
+    final environment = await sharedPortalWebViewEnvironment();
+    if (!mounted) return;
+    setState(() {
+      _webViewEnvironment = environment;
+      _environmentReady = true;
+    });
+    if (widget.backgroundSession && !_backgroundSessionFinished) {
       _headlessWebView = _createHeadlessWebView();
-      unawaited(_runHeadlessWebView());
+      await _runHeadlessWebView();
     }
   }
 
@@ -214,16 +235,19 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
             // 以前这里包着 IgnorePointer，可见门户页完全收不到触摸，
             // 登录失败横幅让用户「在门户页确认输入、手动重试」却根本点不动，
             // 是死路。2026-12-15 移除，手动兜底恢复可用。
-            child: InAppWebView(
-              initialUrlRequest: URLRequest(url: WebUri(portalBaseUrl)),
-              initialSettings: _webViewSettings,
-              onWebViewCreated: _onWebViewCreated,
-              shouldOverrideUrlLoading: _shouldOverrideUrlLoading,
-              onCreateWindow: _onCreateWindow,
-              onLoadStart: _onLoadStart,
-              onLoadStop: _onLoadStop,
-              onReceivedError: _onReceivedError,
-            ),
+            child: !_environmentReady
+                ? const Center(child: CircularProgressIndicator())
+                : InAppWebView(
+                    initialUrlRequest: URLRequest(url: WebUri(portalBaseUrl)),
+                    webViewEnvironment: _webViewEnvironment,
+                    initialSettings: _webViewSettings,
+                    onWebViewCreated: _onWebViewCreated,
+                    shouldOverrideUrlLoading: _shouldOverrideUrlLoading,
+                    onCreateWindow: _onCreateWindow,
+                    onLoadStart: _onLoadStart,
+                    onLoadStop: _onLoadStop,
+                    onReceivedError: _onReceivedError,
+                  ),
           ),
         ],
       ),
@@ -238,6 +262,7 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
 
   HeadlessInAppWebView _createHeadlessWebView() => HeadlessInAppWebView(
     initialUrlRequest: URLRequest(url: WebUri(portalBaseUrl)),
+    webViewEnvironment: _webViewEnvironment,
     initialSize: const Size(1280, 800),
     initialSettings: _webViewSettings,
     onWebViewCreated: _onWebViewCreated,

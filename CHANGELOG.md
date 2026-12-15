@@ -1,8 +1,16 @@
 # 更新日志
 
 ## 已知问题
-- Windows 端门户页显示过曝：机理已查明——Windows 插件经 Windows.Graphics.Capture 把 WebView2 画面抓成纹理再合成，HDR 桌面下抓到的是 FP16 scRGB 帧，朴素转 BGRA8 时约 40% 线性亮度以上会被直接截成纯白（同抓取栈的已知问题），且 HDR 截图本身也会过曝。插件侧的色调映射修复不在本仓库可控范围内；候选方案：经 WebViewEnvironmentSettings.additionalBrowserArguments 传 --force-color-profile=srgb（已在本应用实际解析的 flutter_inappwebview_windows 0.6.0 源码里核实该参数会被转发给 WebView2 环境，剩实机效果验证），或升级 flutter_inappwebview 到 6.2.x 线（Windows 实现与 WebView2 SDK 大幅更新）。两者都必须在真实 Windows 机器上验证后才能发布，未盲改（2026-12-15 第三轮复核后维持此决定：改 WebView 环境创建时机有影响 cookie/存储目录的风险，不做成默认开启；也不做默认关闭的开关——关着等于没修）。
+- Windows 端门户页显示过曝：机理已查明——Windows 插件经 Windows.Graphics.Capture 把 WebView2 画面抓成纹理再合成，HDR 桌面下抓到的是 FP16 scRGB 帧，朴素转 BGRA8 时约 40% 线性亮度以上会被直接截成纯白（同抓取栈的已知问题），且 HDR 截图本身也会过曝。1.4.5 起已应用候选修复：全应用共用一个 WebViewEnvironment 并经 additionalBrowserArguments 传 --force-color-profile=srgb（已在 flutter_inappwebview_windows 0.6.0 源码里核实该参数会被转发给 WebView2 环境）；用户数据目录不指定、沿用 WebView2 默认位置，既有 cookie/存储不换地方。**实机效果仍待验证**（需在真实 Windows 机器上复测确认过曝消除）；若无效，下一候选是升级 flutter_inappwebview 到 6.2.x 线（Windows 实现与 WebView2 SDK 大幅更新），同样须真机回归后发布。
+- Windows 端门户会话跨功能页保持：1.4.5 起所有 WebView（可见页、headless 后台会话、各功能页）共用同一个 WebViewEnvironment（同一浏览器 profile），登录会话 cookie 应随之跨页共享；此前每页各自建环境，用户实测每个功能页都要重新过登录墙。**该修复同样待真机复测确认**（登录一次后逐个功能页验证不再要求登录）。
 - Windows 端登出后 Web Storage 可能残留：会话本身在 cookie 里，登出时 cookie 在全平台都删除（Windows 插件原生实现已核实）；但 flutter_inappwebview_windows 0.6.0 没有实现 WebStorageManager.deleteAllData（Dart 侧无 override、原生侧无通道处理器，2026-12-15 查插件源码确认），localStorage 等 Web Storage 在 Windows 上清不掉。1.4.3 起登出改为全平台都尝试清 Web Storage、未实现平台容忍 UnimplementedError，插件将来实现后自动生效；残留风险在此之前仍在（仅本地数据残留，服务端会话已随 cookie 删除终止）。
+
+## 2026-12-15（真机实测反馈修复，1.4.5+11）
+- 触发：用户在自己的 Windows 电脑上实跑 1.4.4，两个功能页（履修登録状況照会、事前登録）都撞门户登录墙；字段里学号与密码明明有值，门户却弹红字「ユーザー名またはパスワードを入力してください」（＝门户认为字段为空）；且不管点哪个功能都要重新填一次账号；页面整体过曝发白与此前一致。
+- 登录注入重做（lib/services/portal_auth.dart 的 portalLoginSubmitFunctionBody）：①查找范围从主文档扩到主文档＋同源 iframe 文档（门户内容大量住在 iframe 里），同页多张表单时优先可见的那张（字段有布局盒且未被隐藏），避免填错不可见的表单实例；②填充改走完整事件序列 focus → keydown/keypress → 原生 value setter → input → keyup → change → blur（事件对象取自字段所属文档的 window），让只认键盘/失焦事件的页面校验也能感知输入；③回读校验：填完立即回读两字段须与目标完全相等，页面重渲染换掉节点时重新查找活表单再填一次，点击前最后一刻在活节点上再回读一次，值保不住返回 {error: 'values_not_retained'} 并走既有失败处理（横幅＋原因小字），绝不点击空表单；④__melosSilentLogin 在主窗口与表单所在窗口都置位。jsdom 行为模拟 6 个场景共 15 项检查全过（主文档表单、iframe 内表单、隐藏副本在前时选可见表单、change 时表单被重渲染换节点后重填、change 时页面清值则拒绝点击并报 values_not_retained、空凭证拒绝）。模拟中还发现可见性判定须沿祖先链查 display（display 不继承，藏在 display:none 表单里的字段自身 display 仍是 block），已按此加固。
+- Windows 共享 WebView 环境（新文件 lib/services/portal_web_view_environment.dart）：Windows 上在任何 WebView 创建前建一个全应用共用的 WebViewEnvironment，传给可见 WebView 与 headless WebView；userDataFolder 不指定（沿用 WebView2 默认目录，既有 profile 不迁移）。收益：同一 profile 下会话 cookie 跨功能页共享（针对「每个功能页都要重填账号」）；环境创建失败时回退插件默认行为，不阻塞页面加载。登出清理同步改走 CookieManager.instance(webViewEnvironment: 共享环境)，删的是登录实际所在的 profile 的 cookie（lib/services/portal_auth.dart）。
+- 过曝修复应用：共享环境的 additionalBrowserArguments = '--force-color-profile=srgb'（见「已知问题」更新；实机效果待复测）。
+- テスト増至 186 件（新增 6 件：提交脚本跨文档/可见优先/全事件序列/回读校验断言 3、共享环境设置 3）；flutter analyze 干净。版本升至 1.4.5+11。
 
 ## 2026-12-15（第四轮：全功能面多角度审查与修复，1.4.4+10）
 - 差分基线被未取得的休講数据污染（真 bug）：`_latestKyuko` 初期値は空リスト＋「完全」扱いだったため、休講・補講参照を一度も開かずに時間割を読み直すと、差分チェックが「休講 0 件・完全」として走り、基線快照が空の休講リストで上書きされていた。次に休講・補講参照を開くと、既存の休講・補講がすべて新規変更として誤報され、本地通知まで飛ぶ状態だった。休講データの取得済みフラグを新設し、未取得の間は差分チェックを不完全扱いにする（差分を取らない・基線を更新しない）。判定は純関数 `resolveKyukoComplete` に切り出して真理値表テストを追加。副次効果として、休講データ未取得のセッションで時間割だけ更新した場合はホームに「今回の更新を確認できませんでした」カードが出る（「提醒なし＝変化なし」と誤解させない従来方針どおりの正直な表示）。

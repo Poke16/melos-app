@@ -242,32 +242,65 @@ void main() {
       );
     });
 
-    test(
-      'waits for the login form and fills fields like a real user',
-      () {
-        // _flowExecutionKey lives in TopForm, not the login form, and
-        // loadPortletPost never reads it: the script must not wait on it.
-        expect(
-          portalLoginSubmitFunctionBody,
-          isNot(contains('_flowExecutionKey')),
-        );
-        expect(portalLoginSubmitFunctionBody, contains('Date.now() + 10000'));
-        expect(
-          portalLoginSubmitFunctionBody,
-          contains("HTMLInputElement.prototype, 'value'"),
-        );
-        expect(portalLoginSubmitFunctionBody, contains("new Event('input'"));
-        expect(portalLoginSubmitFunctionBody, contains("new Event('change'"));
-        expect(
-          portalLoginSubmitFunctionBody,
-          contains('wf_PTW0000011_20120827233559-form'),
-        );
-      },
-    );
+    test('waits for the login form and fills fields like a real user', () {
+      // _flowExecutionKey lives in TopForm, not the login form, and
+      // loadPortletPost never reads it: the script must not wait on it.
+      expect(
+        portalLoginSubmitFunctionBody,
+        isNot(contains('_flowExecutionKey')),
+      );
+      expect(portalLoginSubmitFunctionBody, contains('Date.now() + 10000'));
+      expect(
+        portalLoginSubmitFunctionBody,
+        contains("HTMLInputElement.prototype, 'value'"),
+      );
+      expect(portalLoginSubmitFunctionBody, contains("new view.Event('input'"));
+      expect(
+        portalLoginSubmitFunctionBody,
+        contains("new view.Event('change'"),
+      );
+      expect(
+        portalLoginSubmitFunctionBody,
+        contains('wf_PTW0000011_20120827233559-form'),
+      );
+    });
 
     test('does not hand-build a POST request', () {
       expect(portalLoginSubmitFunctionBody, isNot(contains('fetch(')));
       expect(portalLoginSubmitFunctionBody, isNot(contains('XMLHttpRequest')));
+    });
+
+    test('searches iframe documents and prefers the visible form', () {
+      // Portal content lives in iframes, and a page can hold more than
+      // one form instance: filling a hidden one is what made the portal
+      // answer 「ユーザー名またはパスワードを入力してください」 on the
+      // real device even though values were visible on screen.
+      expect(portalLoginSubmitFunctionBody, contains('contentDocument'));
+      expect(portalLoginSubmitFunctionBody, contains('collectDocs'));
+      expect(portalLoginSubmitFunctionBody, contains('isVisibleField'));
+      expect(portalLoginSubmitFunctionBody, contains('getClientRects'));
+    });
+
+    test('fills with the full keyboard event sequence', () {
+      expect(portalLoginSubmitFunctionBody, contains("'keydown'"));
+      expect(portalLoginSubmitFunctionBody, contains("'keypress'"));
+      expect(portalLoginSubmitFunctionBody, contains("'keyup'"));
+      expect(portalLoginSubmitFunctionBody, contains("FocusEvent('blur'"));
+      expect(portalLoginSubmitFunctionBody, contains('input.focus('));
+    });
+
+    test('verifies the values stuck before it dares to click', () {
+      expect(portalLoginSubmitFunctionBody, contains('valuesHeld'));
+      expect(
+        portalLoginSubmitFunctionBody,
+        contains("error: 'values_not_retained'"),
+      );
+      // The silent-login flag is set on the form's own window as well,
+      // so a submit inside an iframe is not captured as a manual one.
+      expect(
+        portalLoginSubmitFunctionBody,
+        contains('ready.win.__melosSilentLogin = true'),
+      );
     });
 
     test('reports ok only after the click actually fires', () {
