@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:melos_app/main.dart';
+import 'package:melos_app/models/capture_diagnostics.dart';
 import 'package:melos_app/models/capture_status.dart';
 import 'package:melos_app/services/portal_auth.dart';
 
@@ -150,6 +151,157 @@ void main() {
       await tester.pumpAndSettle();
       await tapNav(tester, 'お知らせ');
       expect(find.text('読み取り中…', skipOffstage: true), findsOneWidget);
+    });
+  });
+
+  group('第 7 轮四态小字', () {
+    CaptureDiagnostics diagnostics({
+      int hitContainerCount = 1,
+      ParsedEmptyKind? emptyKind,
+    }) {
+      return CaptureDiagnostics(
+        finishReason: 'hit',
+        elapsedMs: 300,
+        totalHtmlBytes: 12000,
+        accessibleFrameCount: 2,
+        crossOriginFrameCount: 0,
+        hitContainerCount: hitContainerCount,
+        rawRowCount: 9,
+        onLoginPage: false,
+        pageTerm: 'second',
+        frames: const [],
+        rawParsedCount: 0,
+        filteredCount: 0,
+        emptyKind: emptyKind,
+      );
+    }
+
+    CaptureStatus failedWith(
+      CaptureOutcome outcome, {
+      ParsedEmptyKind? emptyKind,
+      int hitContainerCount = 1,
+    }) {
+      return CaptureStatus(
+        phase: CapturePhase.failed,
+        failureReason: 'classified',
+        updatedAt: failedAt,
+        outcome: outcome,
+        diagnostics: diagnostics(
+          hitContainerCount: hitContainerCount,
+          emptyKind: emptyKind,
+        ),
+      );
+    }
+
+    testWidgets('课表页：pageNotCaptured 显示页面未取得文案', (tester) async {
+      await tester.pumpWidget(
+        app(scheduleStatus: failedWith(CaptureOutcome.pageNotCaptured)),
+      );
+      await tester.pumpAndSettle();
+      await tapNav(tester, '時間割');
+      expect(
+        find.text(
+          '前回の読み取り：ページを取得できませんでした・12/15 16:05',
+          skipOffstage: true,
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('课表页：structureMissing 显示目标表未找到文案', (tester) async {
+      await tester.pumpWidget(
+        app(
+          scheduleStatus: failedWith(
+            CaptureOutcome.structureMissing,
+            hitContainerCount: 0,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tapNav(tester, '時間割');
+      expect(
+        find.text(
+          '前回の読み取り：対象の表が見つかりませんでした・12/15 16:05',
+          skipOffstage: true,
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('通知页：parsedEmpty 显示表在但读不出文案', (tester) async {
+      await tester.pumpWidget(
+        app(
+          noticesStatus: failedWith(
+            CaptureOutcome.parsedEmpty,
+            emptyKind: ParsedEmptyKind.parserProducedNothing,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tapNav(tester, 'お知らせ');
+      expect(
+        find.text(
+          '前回の読み取り：表はありましたがデータを読み取れませんでした・12/15 16:05',
+          skipOffstage: true,
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('课表页：filteredOut 显示条件不合文案', (tester) async {
+      await tester.pumpWidget(
+        app(
+          scheduleStatus: failedWith(
+            CaptureOutcome.parsedEmpty,
+            emptyKind: ParsedEmptyKind.filteredOut,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tapNav(tester, '時間割');
+      expect(
+        find.text(
+          '前回の読み取り：条件に合うデータがありませんでした・12/15 16:05',
+          skipOffstage: true,
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('主页卡片：未取得时副标题带出四态小字', (tester) async {
+      await tester.pumpWidget(
+        app(
+          scheduleStatus: failedWith(
+            CaptureOutcome.structureMissing,
+            hitContainerCount: 0,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: nextCourseCard(),
+          matching: find.textContaining('対象の表が見つかりませんでした'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: nextCourseCard(),
+          matching: find.text('時間割はまだ読み込まれていません'),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('マイページにページ構造書き出しの入口がある', (tester) async {
+      await tester.pumpWidget(app());
+      await tester.pumpAndSettle();
+      await tapNav(tester, 'マイページ');
+      expect(
+        find.text('ページ構造を書き出す', skipOffstage: true),
+        findsOneWidget,
+      );
     });
   });
 }

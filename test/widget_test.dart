@@ -136,6 +136,10 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('ログイン済み'), findsOneWidget);
+      // 第 7 轮在同一卡片里加了「ページ構造を書き出す」入口，
+      // 登出项被挤到首屏外，先滚动到可见再点（断言本身不变）。
+      await tester.ensureVisible(find.text('ログアウトして認証情報を消去'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('ログアウトして認証情報を消去'));
       await tester.pumpAndSettle();
 

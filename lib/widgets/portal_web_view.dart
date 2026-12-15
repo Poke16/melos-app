@@ -3,12 +3,17 @@ import 'dart:math';
 
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
+import '../models/capture_diagnostics.dart';
+import '../models/dom_snapshot.dart';
 import '../models/portal_nav.dart';
 import '../models/week_grid.dart';
+import '../services/dom_snapshot_exporter.dart';
 import '../services/portal_auth.dart';
 import '../services/portal_navigation.dart';
+import '../services/portal_scripts.dart';
 import '../services/portal_web_view_environment.dart';
 
 class PortalWebViewPage extends StatefulWidget {
@@ -24,6 +29,7 @@ class PortalWebViewPage extends StatefulWidget {
     this.onScheduleHtml,
     this.onFunctionHtml,
     this.onNoticesHtml,
+    this.enableStructureExport = false,
     this.initialCredentials,
     this.closeOnAuthentication = false,
     this.backgroundSession = false,
@@ -46,9 +52,18 @@ class PortalWebViewPage extends StatefulWidget {
   final String loginFailedMessage;
   final String silentLoginFailedMessage;
   final String readScheduleLabel;
-  final void Function(String html, AcademicTerm term)? onScheduleHtml;
+  /// 课表/通知的抓取产物（第 7 轮起为提取产物：HTML＋帧级诊断）。
+  /// 四态判定与解析在接收方（main）完成：抓到 HTML 不等于成功，
+  /// 诊断随产物一起上交，断点不再靠现象反推。
+  final void Function(CaptureExtraction extraction, AcademicTerm term)?
+  onScheduleHtml;
   final Future<void> Function(String html)? onFunctionHtml;
-  final Future<void> Function(String html)? onNoticesHtml;
+  final Future<void> Function(CaptureExtraction extraction)? onNoticesHtml;
+
+  /// 「ページ構造を書き出す」调试模式（第 7 轮）：为 true 时
+  /// AppBar 显示导出按钮，对当前门户页执行脱敏快照并保存为
+  /// 本地 JSON 文件。仅本地调试使用，入口挂在マイページ。
+  final bool enableStructureExport;
 
   /// 抓取在 WebView 侧失败时上报（target 为 'schedule' / 'notices' /
   /// 'function'，reason 为稳定短代码）。此前每一级失败都只剩页内
@@ -115,8 +130,8 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
   bool _silentLoginInProgress = false;
   String? _lastLoginFailureReason;
 
-  /// 最近一次抓取在 WebView 侧失败的原因代码（探针超时/探针脚本
-  /// 出错/整页抓取为空等），由 _capturePageHtml 一族写入、
+  /// 最近一次抓取在 WebView 侧失败的原因代码（页面未就绪/提取
+  /// 脚本失败/提取为空等），由 _runExtraction 写入、
   /// _captureSchedule 等读取后经 onCaptureFailed 上报。
   String? _lastCaptureFailureReason;
   bool _holdsLoginLock = false;
@@ -219,6 +234,12 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
       appBar: AppBar(
         title: Text(widget.title),
         actions: [
+          if (widget.enableStructureExport)
+            IconButton(
+              tooltip: 'ページ構造を書き出す',
+              onPressed: _exportPageStructure,
+              icon: const Icon(Icons.code_outlined),
+            ),
           if (_isScheduleFunction && widget.onScheduleHtml != null)
             IconButton(
               tooltip: widget.readScheduleLabel,
@@ -779,9 +800,9 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     }
   }
 
-  /// 抓到 HTML 并交给上层解析回调返回 true；失败返回 false 且
+  /// 抓到提取产物并交给上层回调返回 true；失败返回 false 且
   /// _lastCaptureFailureReason 已写入原因（由调用方上报）。
-  /// 注意抓到 HTML 不等于成功：解析成败由上层回调内部判定。
+  /// 注意抓到产物不等于成功：四态判定与解析成败由上层回调判定。
   Future<bool> _captureSchedule() async {
     final term = academicTermForDate(DateTime.now());
     final didSwitch = await _selectCurrentTerm(term);
@@ -790,31 +811,135 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
       _lastCaptureFailureReason = 'page_not_ready';
       return false;
     }
-    final html = await _capturePageHtml(
-      targetTable: 'schedule',
-      expectedTerm: term == AcademicTerm.first ? 'first' : 'second',
-      requireRefresh: didSwitch,
+    // 学期刚切换过时，提取脚本先等第一次 DOM 变更再判命中，
+    // 防抓到切换前的旧学期表（第 7 轮；旧探针的 requireRefresh
+    // 语义并入提取脚本的 waitMutationFirst）。
+    final extraction = await _runExtraction(
+      target: 'schedule',
+      waitMutationFirst: didSwitch,
     );
-    if (html == null) return false;
-    widget.onScheduleHtml?.call(html, term);
+    if (extraction == null) return false;
+    widget.onScheduleHtml?.call(extraction, term);
     if (mounted) Navigator.of(context).pop();
     return true;
   }
 
   Future<bool> _captureNotices() async {
-    final html = await _capturePageHtml(targetTable: 'notices');
-    if (html == null) return false;
-    await widget.onNoticesHtml?.call(html);
+    final extraction = await _runExtraction(target: 'notices');
+    if (extraction == null) return false;
+    await widget.onNoticesHtml?.call(extraction);
     if (mounted) Navigator.of(context).pop();
     return true;
   }
 
   Future<bool> _captureFunctionContent() async {
-    final html = await _capturePageHtml();
-    if (html == null) return false;
-    await widget.onFunctionHtml?.call(html);
+    final extraction = await _runExtraction(target: 'function');
+    if (extraction == null) return false;
+    await widget.onFunctionHtml?.call(extraction.html);
     if (mounted) Navigator.of(context).pop();
     return true;
+  }
+
+  /// 注入提取脚本抓取目标内容（第 7 轮，替换第 6 轮的外部轮询
+  /// 探针＋整页抓取）。脚本在页内遍历顶层与同源帧、按目标形状
+  /// 等待并提取容器，回传 HTML＋帧级诊断；本方法只负责调用与
+  /// 定型，脚本失败/页面未就绪时返回 null 并写入失败原因。
+  /// 页面抓到了但内容为空（登录页、目标缺失、解析 0 条）不在
+  /// 这里判死——产物照常上交，由上层做四态判定。
+  Future<CaptureExtraction?> _runExtraction({
+    required String target,
+    bool waitMutationFirst = false,
+  }) async {
+    final controller = _controller;
+    final url = await controller?.getUrl();
+    if (controller == null || url == null || !isPortalUrl(url)) {
+      _lastCaptureFailureReason = 'page_not_ready';
+      return null;
+    }
+    try {
+      final result = await controller.callAsyncJavaScript(
+        functionBody: portalExtractionFunctionBody,
+        arguments: {
+          'target': target,
+          'timeoutMs': 5000,
+          'quietMs': 150,
+          'waitMutationFirst': waitMutationFirst,
+        },
+      );
+      final value = result?.value;
+      if (result?.error != null || value is! Map) {
+        _lastCaptureFailureReason = 'capture_script_failed';
+        _logDiagnostic('extraction script failed target=$target', url: url);
+        return null;
+      }
+      final diagnostics = CaptureDiagnostics.fromScriptResult(value);
+      _logDiagnostic(
+        'extraction target=$target ${diagnostics.summary}',
+        url: url,
+      );
+      final html = value['html'];
+      if (html is! String || html.isEmpty) {
+        _lastCaptureFailureReason = 'capture_empty';
+        return null;
+      }
+      return CaptureExtraction(html: html, diagnostics: diagnostics);
+    } on Exception {
+      _lastCaptureFailureReason = 'capture_script_failed';
+      _logDiagnostic('extraction script exception target=$target', url: url);
+      return null;
+    }
+  }
+
+  /// 「ページ構造を書き出す」：对当前门户页执行脱敏快照脚本，
+  /// 保存为本地 JSON 文件并把路径告知用户（同时可整段复制）。
+  /// 仅调试模式（enableStructureExport）下可达。
+  Future<void> _exportPageStructure() async {
+    final controller = _controller;
+    if (controller == null) {
+      _showMessage('ページ構造を保存できませんでした');
+      return;
+    }
+    try {
+      final result = await controller.callAsyncJavaScript(
+        functionBody: portalSnapshotFunctionBody,
+      );
+      final snapshot = DomSnapshot.fromScriptResult(result?.value);
+      final file = await const DomSnapshotExporter().save(snapshot);
+      _logDiagnostic(
+        'structure snapshot saved frames=${snapshot.frameCount}',
+        url: _currentUrl,
+      );
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('ページ構造を書き出す'),
+          content: Text(
+            '保存しました\n${file.path}\n'
+            'フレーム数：${snapshot.frameCount}',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Clipboard.setData(
+                  ClipboardData(text: snapshot.toExportJsonString()),
+                );
+                Navigator.of(dialogContext).pop();
+                _showMessage('ページ構造をコピーしました');
+              },
+              child: const Text('コピー'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('閉じる'),
+            ),
+          ],
+        ),
+      );
+    } on Exception {
+      _logDiagnostic('structure snapshot failed', url: _currentUrl);
+      _showMessage('ページ構造を保存できませんでした');
+    }
   }
 
   Future<bool?> _selectCurrentTerm(AcademicTerm term) async {
@@ -905,36 +1030,6 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
           return {ok: false, error: 'term_control_missing'};
         }
 
-        window.__melosScheduleDocsBefore = frameDocs;
-        window.__melosScheduleRefreshMutation = false;
-        window.__melosScheduleRefreshObservers?.forEach(
-          (observer) => observer.disconnect()
-        );
-        window.__melosScheduleRefreshObservers = [];
-        for (const doc of frameDocs) {
-          const table = Array.from(doc.querySelectorAll('table')).find((item) =>
-            Array.from(item.rows).some((row) => {
-              const labels = Array.from(row.cells).map((cell) =>
-                normalize(cell.innerText || '')
-              );
-              return ['月', '火', '水', '木', '金', '土'].every((day) =>
-                labels.some((label) => label.startsWith(day))
-              );
-            })
-          );
-          const observed = table?.parentElement || doc.body;
-          if (!observed) continue;
-          const observer = new MutationObserver(() => {
-            window.__melosScheduleRefreshMutation = true;
-          });
-          observer.observe(observed, {
-            childList: true,
-            subtree: true,
-            characterData: true,
-            attributes: true
-          });
-          window.__melosScheduleRefreshObservers.push(observer);
-        }
         const control = controls.find((candidate) => candidate.exact)?.item ||
           controls[0].item;
         if (control.tagName === 'SELECT') {
@@ -979,234 +1074,6 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
       url: _currentUrl,
     );
     return value['clicked'] == true;
-  }
-
-  Future<String?> _waitForTargetTable(
-    String target, {
-    String? expectedTerm,
-    required bool requireRefresh,
-    required Uri url,
-  }) async {
-    final controller = _controller;
-    if (controller == null) return null;
-    var probeFailed = false;
-    for (var attempt = 0; attempt < 80; attempt++) {
-      final result = await controller.callAsyncJavaScript(
-        functionBody: r'''
-          const normalize = (value) =>
-            String(value || '').replace(/\s+/g, '').replace(/　/g, '');
-          const frames = Array.from(document.querySelectorAll('iframe'));
-          const frameDocs = frames
-            .map((frame) => frame.contentDocument)
-            .filter((frameDocument) => frameDocument !== null);
-          const docs = [document, ...frameDocs];
-          const termFromText = (value) => {
-            const text = normalize(value);
-            const first = text.includes('前期');
-            const second = text.includes('後期');
-            if (first === second) return null;
-            return first ? 'first' : 'second';
-          };
-          const selectedTerm = (doc) => {
-            for (const element of doc.querySelectorAll(
-              'input:checked,option:checked,[aria-selected="true"],' +
-              '[aria-pressed="true"],.active,.selected'
-            )) {
-              const labels = element.labels
-                ? Array.from(element.labels).map((label) => label.innerText || '')
-                : [];
-              const text = [
-                element.innerText || '',
-                element.value || '',
-                ...labels,
-                element.parentElement?.innerText || ''
-              ].join(' ');
-              const term = termFromText(text);
-              if (term) return term;
-            }
-            return null;
-          };
-          const scheduleTable = (doc) =>
-            Array.from(doc.querySelectorAll('table')).find((table) => {
-              const rows = Array.from(table.rows);
-              const hasWeekdays = rows.some((row) => {
-                const labels = Array.from(row.cells).map((cell) =>
-                  normalize(cell.innerText || '')
-                );
-                return ['月', '火', '水', '木', '金', '土'].every((day) =>
-                  labels.some((label) => label.startsWith(day))
-                );
-              });
-              const hasPeriods = rows.some((row) =>
-                Array.from(row.querySelectorAll('th')).some((cell) =>
-                  /^第?[1-5]時?限/.test(normalize(cell.innerText || ''))
-                )
-              );
-              return hasWeekdays && hasPeriods;
-            });
-          const noticeTable = (doc) =>
-            Array.from(doc.querySelectorAll('table')).find((table) => {
-              const row = table.rows[0];
-              if (!row) return false;
-              const headers = Array.from(row.cells).map((cell) =>
-                normalize(cell.innerText || '')
-              );
-              const hasDate = headers.some((header) =>
-                ['日付', '掲載日', '公開日', '掲示日', '投稿日']
-                  .some((label) => header.includes(label))
-              );
-              const hasTitle = headers.some((header) =>
-                ['タイトル', '件名', '表題', '標題']
-                  .some((label) => header.includes(label))
-              );
-              const hasDateTitleRow = Array.from(table.rows).slice(1).some(
-                (dataRow) => dataRow.cells.length >= 2 &&
-                  /^\d{4}[/-]\d{1,2}[/-]\d{1,2}/.test(
-                    normalize(dataRow.cells[0].innerText || '')
-                  ) &&
-                  normalize(dataRow.cells[1].innerText || '').length > 0
-              );
-              return (hasDate && hasTitle) || hasDateTitleRow;
-            });
-          const wantedTable = (doc) =>
-            target === 'schedule' ? scheduleTable(doc) : noticeTable(doc);
-          const targetFrame = frameDocs.find((doc) => wantedTable(doc));
-          const currentTerm = docs.map(selectedTerm).find((value) => value) || null;
-          const beforeDocs = window.__melosScheduleDocsBefore;
-          const refreshed = window.__melosScheduleRefreshMutation === true ||
-            (Array.isArray(beforeDocs) &&
-              frameDocs.some((doc) => !beforeDocs.includes(doc)));
-          const ready = targetFrame !== undefined &&
-            (!expectedTerm || !currentTerm || currentTerm === expectedTerm) &&
-            (!requireRefresh || refreshed);
-          const tableCount = docs.reduce((count, doc) =>
-            count + doc.querySelectorAll('table').length, 0);
-          if (ready && targetFrame) {
-            window.__melosScheduleRefreshObservers?.forEach(
-              (observer) => observer.disconnect()
-            );
-            window.__melosScheduleDocsBefore = null;
-            return {
-              ready: true,
-              html: [
-                document.documentElement?.outerHTML || '',
-                targetFrame.documentElement?.outerHTML || ''
-              ].join('\n'),
-              frameCount: frames.length,
-              tableCount
-            };
-          }
-          return {ready: false, frameCount: frames.length, tableCount};
-        ''',
-        arguments: {
-          'target': target,
-          'expectedTerm': expectedTerm,
-          'requireRefresh': requireRefresh,
-        },
-      );
-      final value = result?.value;
-      if (result?.error != null || value is! Map) {
-        probeFailed = true;
-      } else if (value['ready'] == true && value['html'] is String) {
-        _logDiagnostic(
-          'captured target=$target frames=${value['frameCount']} '
-          'tables=${value['tableCount']}',
-          url: url,
-        );
-        return value['html'] as String;
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-    }
-    // 学期判定放宽（第 6 轮）：页面上找不到已选中学期标记时
-    // currentTerm 为 null，旧条件 `currentTerm === expectedTerm`
-    // 恒假、探针必然超时——「判定不能」被当成「不是这学期」。
-    // 改为只有明确判定为另一学期时才拦（JS 侧 ready 条件同步）。
-    _lastCaptureFailureReason = probeFailed
-        ? 'probe_error'
-        : 'target_table_timeout';
-    _logDiagnostic(
-      'target table timeout target=$target${probeFailed ? ' probe-error' : ''}',
-      url: url,
-    );
-    return null;
-  }
-
-  Future<String?> _capturePageHtml({
-    String? targetTable,
-    String? expectedTerm,
-    bool requireRefresh = false,
-  }) async {
-    final controller = _controller;
-    final url = await controller?.getUrl();
-    if (controller == null || url == null || !isPortalUrl(url)) {
-      _lastCaptureFailureReason = 'page_not_ready';
-      return null;
-    }
-    if (targetTable != null) {
-      final probed = await _waitForTargetTable(
-        targetTable,
-        expectedTerm: expectedTerm,
-        requireRefresh: requireRefresh,
-        url: url,
-      );
-      if (probed != null) return probed;
-      // 探针未命中不等于页面没数据（第 6 轮）：探针是启发式
-      // （表格形状＋学期判定），真实 DOM 从未核对过，它误判时
-      // 旧实现直接返回 null、原生侧静默变空。改为退回整页抓取，
-      // 把页面交给解析器裁决——解析器有严格的结构校验，抓错页
-      // 只会响亮地解析失败（parse_failed 留痕），不会填错数据。
-      final probeReason = _lastCaptureFailureReason;
-      _logDiagnostic(
-        'target probe missed ($probeReason); falling back to full capture',
-        url: url,
-      );
-      final full = await _captureFullPageHtml(url);
-      if (full != null) return full;
-      _lastCaptureFailureReason = _lastCaptureFailureReason ?? probeReason;
-      return null;
-    }
-    return _captureFullPageHtml(url);
-  }
-
-  /// 主文档＋全部同源 iframe 文档的整页 HTML 抓取（无目标表探针）。
-  Future<String?> _captureFullPageHtml(Uri url) async {
-    final controller = _controller;
-    if (controller == null) {
-      _lastCaptureFailureReason = 'page_not_ready';
-      return null;
-    }
-    final result = await controller.callAsyncJavaScript(
-      functionBody: '''
-        const frames = Array.from(document.querySelectorAll('iframe'));
-        const documents = [
-          document,
-          ...frames
-            .map((frame) => frame.contentDocument)
-            .filter((frameDocument) => frameDocument !== null)
-        ];
-        const html = documents
-          .map((frameDocument) => frameDocument.documentElement?.outerHTML ?? '')
-          .join('\\n');
-        const tableCount = documents.reduce((count, frameDocument) =>
-          count + frameDocument.querySelectorAll('table').length, 0);
-        return {html, frameCount: frames.length, tableCount};
-      ''',
-    );
-    final value = result?.value;
-    if (value is! Map) {
-      _lastCaptureFailureReason = 'capture_script_failed';
-      return null;
-    }
-    final html = value['html'];
-    _logDiagnostic(
-      'captured frames=${value['frameCount']} tables=${value['tableCount']}',
-      url: url,
-    );
-    if (html is! String || html.isEmpty) {
-      _lastCaptureFailureReason = 'capture_empty';
-      return null;
-    }
-    return html;
   }
 
   @override

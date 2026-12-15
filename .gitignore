@@ -126,3 +126,6 @@ app.*.symbols
 # IntelliJ / Android Studio
 *.iml
 .idea/
+
+# 第 7 轮 jsdom 验证脚本的依赖目录
+tool/js_checks/node_modules/

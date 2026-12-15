@@ -1,0 +1,1 @@
+{"description":"第 7 轮注入脚本（提取/快照）的 jsdom 等价验证。脚本本体在 lib/services/portal_scripts.dart，本目录只做行为验证与 synthetic 夹具生成，不进 App 构建。","devDependencies":{"jsdom":"*"},"name":"melos-js-checks","private":true,"scripts":{"check":"node run_checks.mjs","fixture":"node run_checks.mjs --write-fixture"},"type":"module"}

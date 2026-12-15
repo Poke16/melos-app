@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'models/bus_schedule.dart';
+import 'models/capture_diagnostics.dart';
 import 'models/capture_status.dart';
 import 'models/page_cache.dart';
 import 'models/course_schedule_parser.dart';
@@ -60,6 +61,11 @@ class AppCopy {
     required this.captureRunning,
     required this.captureSucceeded,
     required this.captureFailed,
+    required this.captureOutcomePageNotCaptured,
+    required this.captureOutcomeStructureMissing,
+    required this.captureOutcomeParsedEmpty,
+    required this.captureOutcomeFilteredEmpty,
+    required this.exportStructure,
     required this.portalData,
     required this.loginTitle,
     required this.studentId,
@@ -139,6 +145,11 @@ class AppCopy {
   final String captureRunning;
   final String captureSucceeded;
   final String captureFailed;
+  final String captureOutcomePageNotCaptured;
+  final String captureOutcomeStructureMissing;
+  final String captureOutcomeParsedEmpty;
+  final String captureOutcomeFilteredEmpty;
+  final String exportStructure;
   final String portalData;
   final String loginTitle;
   final String studentId;
@@ -224,6 +235,11 @@ class AppCopy {
     captureRunning: '読み取り中…',
     captureSucceeded: '前回の読み取り：成功（{count}件）',
     captureFailed: '前回の読み取り：失敗（{reason}）',
+    captureOutcomePageNotCaptured: '前回の読み取り：ページを取得できませんでした',
+    captureOutcomeStructureMissing: '前回の読み取り：対象の表が見つかりませんでした',
+    captureOutcomeParsedEmpty: '前回の読み取り：表はありましたがデータを読み取れませんでした',
+    captureOutcomeFilteredEmpty: '前回の読み取り：条件に合うデータがありませんでした',
+    exportStructure: 'ページ構造を書き出す',
     portalData: 'ポータルから読み取ったデータ（端末内のみ）',
     loginTitle: 'MELOS にログイン',
     studentId: '学籍番号',
@@ -310,6 +326,11 @@ class AppCopy {
     captureRunning: '正在读取…',
     captureSucceeded: '上次读取：成功（{count} 条）',
     captureFailed: '上次读取：失败（{reason}）',
+    captureOutcomePageNotCaptured: '上次读取：未能获取页面',
+    captureOutcomeStructureMissing: '上次读取：未找到目标表格',
+    captureOutcomeParsedEmpty: '上次读取：表格存在但未能读出数据',
+    captureOutcomeFilteredEmpty: '上次读取：没有符合条件的数据',
+    exportStructure: '导出页面结构',
     portalData: '从门户读取的数据（仅保留在本机内存）',
     loginTitle: '登录 MELOS',
     studentId: '学号',
@@ -398,6 +419,12 @@ class AppCopy {
     captureRunning: 'Reading…',
     captureSucceeded: 'Last read: succeeded ({count} items)',
     captureFailed: 'Last read: failed ({reason})',
+    captureOutcomePageNotCaptured: 'Last read: could not fetch the page',
+    captureOutcomeStructureMissing: 'Last read: target table not found',
+    captureOutcomeParsedEmpty:
+        'Last read: table found but no data could be read',
+    captureOutcomeFilteredEmpty: 'Last read: no data matched the conditions',
+    exportStructure: 'Export page structure',
     portalData: 'Read from the portal (kept in device memory only)',
     loginTitle: 'Sign in to MELOS',
     studentId: 'Student ID',
@@ -491,7 +518,9 @@ String formatStaleTime(DateTime time) {
 }
 
 /// 抓取状态的小字文案（原生页面的空态/错误态下方显示）。
-/// 未抓过返回 null（不渲染）；失败时原因代码原样带出，
+/// 未抓过返回 null（不渲染）。第 7 轮起，带四态判定结果的失败
+/// 按四态显示纯信息文案（断点在哪一段一眼可见，文案无括号）；
+/// 没有四态结果的旧路径失败（导航级/中断等）仍带出原因代码，
 /// 与 [portal] 诊断日志同口径，便于真机对照定位断点。
 String? captureStatusText(CaptureStatus status, AppCopy copy) {
   switch (status.phase) {
@@ -507,12 +536,38 @@ String? captureStatusText(CaptureStatus status, AppCopy copy) {
       final at = status.updatedAt;
       return at == null ? base : '$base・${formatStaleTime(at)}';
     case CapturePhase.failed:
+      final outcomeText = _captureOutcomeText(status, copy);
+      if (outcomeText != null) {
+        final at = status.updatedAt;
+        return at == null
+            ? outcomeText
+            : '$outcomeText・${formatStaleTime(at)}';
+      }
       final base = copy.captureFailed.replaceFirst(
         '{reason}',
         status.failureReason ?? 'unknown',
       );
       final at = status.updatedAt;
       return at == null ? base : '$base・${formatStaleTime(at)}';
+  }
+}
+
+/// 四态失败对应的小字文案；没有四态结果时返回 null（走原因
+/// 代码文案）。parsedEmpty 再按细分区分「被过滤掉」与「解析
+/// 本身没产出」。
+String? _captureOutcomeText(CaptureStatus status, AppCopy copy) {
+  switch (status.outcome) {
+    case CaptureOutcome.pageNotCaptured:
+      return copy.captureOutcomePageNotCaptured;
+    case CaptureOutcome.structureMissing:
+      return copy.captureOutcomeStructureMissing;
+    case CaptureOutcome.parsedEmpty:
+      return status.diagnostics?.emptyKind == ParsedEmptyKind.filteredOut
+          ? copy.captureOutcomeFilteredEmpty
+          : copy.captureOutcomeParsedEmpty;
+    case CaptureOutcome.success:
+    case null:
+      return null;
   }
 }
 
@@ -923,36 +978,115 @@ class _MelosAppState extends State<MelosApp> {
   }
 
 
-  void _readSchedule(String html, AcademicTerm term) {
+  /// 课表抓取产物的判定与入库（第 7 轮四态化）。
+  ///
+  /// 断点顺序：页面没抓到（登录页/字节 0）→ 解析 → 学期过滤 →
+  /// 四态落账。学期过滤是第 7 轮显式化的一级：提取脚本回传页面
+  /// 当前已选学期，若与要抓的学期明确不同，解析出的条目属于
+  /// 另一学期，拒绝入库并记为 parsedEmpty/filteredOut——第 6 轮
+  /// 这一步藏在探针的学期门闸里，拆门闸后一度可能把错学期数据
+  /// 当本学期入库，现在改为可观测的显式过滤（判定不能时不拦，
+  /// 与旧口径一致）。
+  void _readSchedule(CaptureExtraction extraction, AcademicTerm term) {
     final copy = AppCopy.of(_language);
-    try {
-      final schedule = CourseScheduleParser().parseSchedule(html, term: term);
-      final updatedCache = Map<AcademicTerm, PageCache<List<CourseEntry>>>.of(
-        _scheduleCache,
-      )..[term] = PageCache.now(schedule.courses, fetchedAt: _now);
+    var diagnostics = extraction.diagnostics;
+    if (diagnostics.totalHtmlBytes == 0 || diagnostics.onLoginPage) {
       setState(() {
-        _scheduleCache
-          ..clear()
-          ..addAll(updatedCache);
-        _portalCourses = _scheduleCache.values
-            .expand((cache) => cache.data)
-            .toList();
-        _scheduleError = null;
-        _scheduleStatus = _scheduleStatus.succeeded(
-          count: schedule.courses.length,
+        _scheduleError = copy.scheduleParseFailed;
+        _scheduleStatus = _scheduleStatus.failed(
+          reason: diagnostics.onLoginPage ? 'login_page' : 'capture_empty',
           at: _now,
+          outcome: CaptureOutcome.pageNotCaptured,
+          diagnostics: diagnostics,
         );
       });
-    unawaited(_runChangeCheck());
+      unawaited(_runChangeCheck());
+      return;
+    }
+    try {
+      final schedule = CourseScheduleParser().parseSchedule(
+        extraction.html,
+        term: term,
+      );
+      final rawCount = schedule.courses.length;
+      final wantedTerm = term == AcademicTerm.first ? 'first' : 'second';
+      final termMismatch =
+          diagnostics.pageTerm != null && diagnostics.pageTerm != wantedTerm;
+      final filteredCount = termMismatch ? 0 : rawCount;
+      final outcome = classifyCaptureOutcome(
+        diagnostics: diagnostics,
+        parsedCount: rawCount,
+        rawParsedCount: rawCount,
+        filteredCount: filteredCount,
+      );
+      diagnostics = diagnostics.copyWith(
+        rawParsedCount: rawCount,
+        filteredCount: filteredCount,
+        emptyKind: outcome == CaptureOutcome.parsedEmpty
+            ? classifyParsedEmptyKind(
+                rawParsedCount: rawCount,
+                filteredCount: filteredCount,
+              )
+            : null,
+      );
+      if (outcome == CaptureOutcome.success) {
+        final updatedCache =
+            Map<AcademicTerm, PageCache<List<CourseEntry>>>.of(_scheduleCache)
+              ..[term] = PageCache.now(schedule.courses, fetchedAt: _now);
+        setState(() {
+          _scheduleCache
+            ..clear()
+            ..addAll(updatedCache);
+          _portalCourses = _scheduleCache.values
+              .expand((cache) => cache.data)
+              .toList();
+          _scheduleError = null;
+          _scheduleStatus = _scheduleStatus.succeeded(
+            count: filteredCount,
+            at: _now,
+            diagnostics: diagnostics,
+          );
+        });
+      } else {
+        setState(() {
+          _scheduleError = termMismatch ? null : copy.scheduleParseFailed;
+          _scheduleStatus = _scheduleStatus.failed(
+            reason: termMismatch
+                ? 'term_mismatch'
+                : outcome == CaptureOutcome.structureMissing
+                ? 'structure_missing'
+                : 'parsed_empty',
+            at: _now,
+            outcome: outcome,
+            diagnostics: diagnostics,
+          );
+        });
+      }
+      unawaited(_runChangeCheck());
     } on ScheduleParseException catch (error) {
+      final outcome = classifyCaptureOutcome(
+        diagnostics: diagnostics,
+        parsedCount: null,
+        rawParsedCount: 0,
+        filteredCount: 0,
+      );
+      diagnostics = diagnostics.copyWith(
+        rawParsedCount: 0,
+        filteredCount: 0,
+        emptyKind: outcome == CaptureOutcome.parsedEmpty
+            ? ParsedEmptyKind.parserProducedNothing
+            : null,
+      );
       setState(() {
         _scheduleError = copy.scheduleParseFailed;
         _scheduleStatus = _scheduleStatus.failed(
           reason: 'parse_failed: ${error.message}',
           at: _now,
+          outcome: outcome,
+          diagnostics: diagnostics,
         );
       });
-    unawaited(_runChangeCheck());
+      unawaited(_runChangeCheck());
     }
   }
 
@@ -993,25 +1127,84 @@ class _MelosAppState extends State<MelosApp> {
     }
   }
 
-  Future<void> _readNotices(String html) async {
-    try {
-      final notices = const PortalNoticeParser().parse(html);
+  /// 通知抓取产物的判定与入库（第 7 轮四态化，口径同课表，
+  /// 通知无学期过滤，filteredCount 恒等于解析条数）。
+  Future<void> _readNotices(CaptureExtraction extraction) async {
+    var diagnostics = extraction.diagnostics;
+    if (diagnostics.totalHtmlBytes == 0 || diagnostics.onLoginPage) {
       if (!mounted) return;
       setState(() {
-        _noticesCache = PageCache.now(notices, fetchedAt: _now);
-        _noticesError = null;
-        _noticesStatus = _noticesStatus.succeeded(
-          count: notices.length,
+        _noticesError = AppCopy.of(_language).portalLoadFailed;
+        _noticesStatus = _noticesStatus.failed(
+          reason: diagnostics.onLoginPage ? 'login_page' : 'capture_empty',
           at: _now,
+          outcome: CaptureOutcome.pageNotCaptured,
+          diagnostics: diagnostics,
         );
       });
+      return;
+    }
+    try {
+      final notices = const PortalNoticeParser().parse(extraction.html);
+      final outcome = classifyCaptureOutcome(
+        diagnostics: diagnostics,
+        parsedCount: notices.length,
+        rawParsedCount: notices.length,
+        filteredCount: notices.length,
+      );
+      diagnostics = diagnostics.copyWith(
+        rawParsedCount: notices.length,
+        filteredCount: notices.length,
+        emptyKind: outcome == CaptureOutcome.parsedEmpty
+            ? ParsedEmptyKind.parserProducedNothing
+            : null,
+      );
+      if (!mounted) return;
+      if (outcome == CaptureOutcome.success) {
+        setState(() {
+          _noticesCache = PageCache.now(notices, fetchedAt: _now);
+          _noticesError = null;
+          _noticesStatus = _noticesStatus.succeeded(
+            count: notices.length,
+            at: _now,
+            diagnostics: diagnostics,
+          );
+        });
+      } else {
+        setState(() {
+          _noticesError = AppCopy.of(_language).noticesParseFailed;
+          _noticesStatus = _noticesStatus.failed(
+            reason: outcome == CaptureOutcome.structureMissing
+                ? 'structure_missing'
+                : 'parsed_empty',
+            at: _now,
+            outcome: outcome,
+            diagnostics: diagnostics,
+          );
+        });
+      }
     } on PortalContentParseException catch (error) {
+      final outcome = classifyCaptureOutcome(
+        diagnostics: diagnostics,
+        parsedCount: null,
+        rawParsedCount: 0,
+        filteredCount: 0,
+      );
+      diagnostics = diagnostics.copyWith(
+        rawParsedCount: 0,
+        filteredCount: 0,
+        emptyKind: outcome == CaptureOutcome.parsedEmpty
+            ? ParsedEmptyKind.parserProducedNothing
+            : null,
+      );
       if (!mounted) return;
       setState(() {
         _noticesError = AppCopy.of(_language).noticesParseFailed;
         _noticesStatus = _noticesStatus.failed(
           reason: 'parse_failed: ${error.message}',
           at: _now,
+          outcome: outcome,
+          diagnostics: diagnostics,
         );
       });
     }
@@ -1039,15 +1232,25 @@ class _MelosAppState extends State<MelosApp> {
 
   /// WebView 侧抓取失败的上报入口（portal_web_view 的 onCaptureFailed）。
   /// 解析阶段的失败由 _readSchedule / _readNotices 自己记，
-  /// 这里只接导航/探针/抓取阶段的失败。
+  /// 这里只接导航/提取阶段的失败——这一级连产物都没拿到，
+  /// 四态归为 pageNotCaptured（第 7 轮），原因代码保留在
+  /// failureReason 里供日志对照。
   void _handleCaptureFailed(String target, String reason) {
     if (!mounted) return;
     setState(() {
       switch (target) {
         case 'schedule':
-          _scheduleStatus = _scheduleStatus.failed(reason: reason, at: _now);
+          _scheduleStatus = _scheduleStatus.failed(
+            reason: reason,
+            at: _now,
+            outcome: CaptureOutcome.pageNotCaptured,
+          );
         case 'notices':
-          _noticesStatus = _noticesStatus.failed(reason: reason, at: _now);
+          _noticesStatus = _noticesStatus.failed(
+            reason: reason,
+            at: _now,
+            outcome: CaptureOutcome.pageNotCaptured,
+          );
         case 'function':
           _functionError =
               '${AppCopy.of(_language).portalContentParseFailed}（$reason）';
@@ -1078,6 +1281,7 @@ class _MelosAppState extends State<MelosApp> {
     bool closeOnAuthentication = false,
     bool backgroundSession = false,
     String? initialChildTitle,
+    bool structureExport = false,
   }) {
     final navigator = _navigatorKey.currentState;
     if (navigator == null) {
@@ -1101,6 +1305,7 @@ class _MelosAppState extends State<MelosApp> {
       silentLoginFailedMessage: copy.silentLoginFailed,
       readScheduleLabel: copy.readSchedule,
       onScheduleHtml: _readSchedule,
+      enableStructureExport: structureExport,
       onCaptureFailed: _handleCaptureFailed,
       onNoticesHtml: function?.name == '新着掲示' ? _readNotices : null,
       onFunctionHtml: contentFunction != null
@@ -1321,6 +1526,7 @@ class _MelosAppState extends State<MelosApp> {
       }
     },
                     notices: _noticesCache?.data,
+                    scheduleCaptureStatus: _scheduleStatus,
                     onShowNotices: () => setState(() => _selectedTab = 3),
                     onShowTimetable: () => setState(() => _selectedTab = 1),
                     onReadSchedule: () => _startScheduleRead(copy),
@@ -1367,6 +1573,8 @@ class _MelosAppState extends State<MelosApp> {
                     isAuthenticated: _hasCredentials,
                     selectedLanguage: _language,
                     onOpenPortal: () => _openPortal(copy),
+                    onExportStructure: () =>
+                        _openPortal(copy, structureExport: true),
                     onClearCredentials: _clearCredentials,
                     rememberPassword: _rememberPassword,
                     onRememberPasswordChanged: _setRememberPassword,
@@ -1560,6 +1768,7 @@ class _NextCourseCard extends StatelessWidget {
     required this.hasCoursesToday,
     required this.coursesLoaded,
     required this.onShowTimetable,
+    this.captureStatus = const CaptureStatus.notStarted(),
   });
 
   final AppCopy copy;
@@ -1572,15 +1781,21 @@ class _NextCourseCard extends StatelessWidget {
   final bool coursesLoaded;
   final VoidCallback onShowTimetable;
 
+  /// 课表抓取状态（第 7 轮接入）：未取得时卡片副标题带出四态
+  /// 小字，让「为什么还没课表」在主页就可见，不必点进课表页。
+  final CaptureStatus captureStatus;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final item = next;
     final Widget tile;
     if (item == null && !coursesLoaded) {
+      final statusText = captureStatusText(captureStatus, copy);
       tile = ListTile(
         leading: const Icon(Icons.cloud_download_outlined),
         title: Text(copy.nextCourseNotLoaded),
+        subtitle: statusText == null ? null : Text(statusText),
         onTap: onShowTimetable,
       );
     } else if (item == null) {
@@ -1638,10 +1853,12 @@ class _HomePage extends StatelessWidget {
     required this.onShowNotices,
     required this.onShowTimetable,
     required this.onReadSchedule,
+    this.scheduleCaptureStatus = const CaptureStatus.notStarted(),
   });
 
   final AppCopy copy;
   final List<CourseEntry>? courses;
+  final CaptureStatus scheduleCaptureStatus;
   final DateTime? now;
   final Set<int> cancelledPeriods;
   final List<ScheduleChange> pendingChanges;
@@ -1688,6 +1905,7 @@ class _HomePage extends StatelessWidget {
           next: next,
           hasCoursesToday: hasCoursesToday,
           coursesLoaded: courses != null,
+          captureStatus: scheduleCaptureStatus,
           onShowTimetable: onShowTimetable,
         ),
         const SizedBox(height: 16),
@@ -2684,6 +2902,7 @@ class _MyPage extends StatelessWidget {
     required this.isAuthenticated,
     required this.selectedLanguage,
     required this.onOpenPortal,
+    required this.onExportStructure,
     required this.onClearCredentials,
     required this.rememberPassword,
     required this.onRememberPasswordChanged,
@@ -2694,6 +2913,7 @@ class _MyPage extends StatelessWidget {
   final bool isAuthenticated;
   final AppLanguage selectedLanguage;
   final VoidCallback onOpenPortal;
+  final VoidCallback onExportStructure;
   final Future<void> Function() onClearCredentials;
   final bool rememberPassword;
   final ValueChanged<bool> onRememberPasswordChanged;
@@ -2768,6 +2988,13 @@ class _MyPage extends StatelessWidget {
                 title: Text(copy.openPortal),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: onOpenPortal,
+              ),
+              const Divider(height: 1),
+              ListTile(
+                leading: const Icon(Icons.code_outlined),
+                title: Text(copy.exportStructure),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: onExportStructure,
               ),
               if (isAuthenticated) ...[
                 const Divider(height: 1),

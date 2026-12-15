@@ -13,6 +13,10 @@
 /// parse_failed: ...、navigation_not_arrived），不是给最终用户
 /// 的文案；渲染层会在它外面包上本地化的「上次读取失败」字样，
 /// 代码本身保持原样以便对照日志（[portal] 前缀的 debugPrint）。
+library;
+
+import 'capture_diagnostics.dart';
+
 enum CapturePhase { notStarted, running, succeeded, failed }
 
 class CaptureStatus {
@@ -21,13 +25,17 @@ class CaptureStatus {
     this.itemCount,
     this.failureReason,
     this.updatedAt,
+    this.outcome,
+    this.diagnostics,
   });
 
   const CaptureStatus.notStarted()
     : phase = CapturePhase.notStarted,
       itemCount = null,
       failureReason = null,
-      updatedAt = null;
+      updatedAt = null,
+      outcome = null,
+      diagnostics = null;
 
   final CapturePhase phase;
 
@@ -40,6 +48,14 @@ class CaptureStatus {
   /// 本状态被写入的时刻（设备本地时间）。
   final DateTime? updatedAt;
 
+  /// 四态判定结果（第 7 轮）。第 6 轮路径（导航级失败等）写入的
+  /// 状态可能没有 outcome，此时小字回退到原因代码文案；带
+  /// outcome 的失败按四态显示对应的纯信息文案。
+  final CaptureOutcome? outcome;
+
+  /// 本次抓取的帧级诊断（第 7 轮），供小字细分与日志对照。
+  final CaptureDiagnostics? diagnostics;
+
   bool get hasRun => phase != CapturePhase.notStarted;
 
   CaptureStatus running({DateTime? at}) => CaptureStatus(
@@ -48,17 +64,28 @@ class CaptureStatus {
     updatedAt: at ?? updatedAt,
   );
 
-  CaptureStatus succeeded({required int count, required DateTime at}) =>
-      CaptureStatus(
-        phase: CapturePhase.succeeded,
-        itemCount: count,
-        updatedAt: at,
-      );
+  CaptureStatus succeeded({
+    required int count,
+    required DateTime at,
+    CaptureDiagnostics? diagnostics,
+  }) => CaptureStatus(
+    phase: CapturePhase.succeeded,
+    itemCount: count,
+    updatedAt: at,
+    outcome: CaptureOutcome.success,
+    diagnostics: diagnostics,
+  );
 
-  CaptureStatus failed({required String reason, required DateTime at}) =>
-      CaptureStatus(
-        phase: CapturePhase.failed,
-        failureReason: reason,
-        updatedAt: at,
-      );
+  CaptureStatus failed({
+    required String reason,
+    required DateTime at,
+    CaptureOutcome? outcome,
+    CaptureDiagnostics? diagnostics,
+  }) => CaptureStatus(
+    phase: CapturePhase.failed,
+    failureReason: reason,
+    updatedAt: at,
+    outcome: outcome,
+    diagnostics: diagnostics,
+  );
 }
