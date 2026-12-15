@@ -17,6 +17,7 @@ import 'models/schedule_change.dart';
 import 'services/change_alert_notifier.dart';
 import 'services/change_store.dart';
 import 'services/portal_auth.dart';
+import 'services/portal_session_keeper.dart';
 import 'widgets/portal_web_view.dart';
 
 void main() {
@@ -493,6 +494,7 @@ class MelosApp extends StatefulWidget {
     this.sessionCleaner = const WebViewPortalSessionCleaner(),
     @visibleForTesting this.initialCourses,
     @visibleForTesting this.enableStartupSilentLogin = true,
+    @visibleForTesting this.enableSessionKeeper = true,
     @visibleForTesting
     this.rememberPasswordStore = const RememberPasswordStore(),
     @visibleForTesting this.now,
@@ -514,6 +516,7 @@ class MelosApp extends StatefulWidget {
   final PortalSessionCleaner sessionCleaner;
   final List<CourseEntry>? initialCourses;
   final bool enableStartupSilentLogin;
+  final bool enableSessionKeeper;
   final RememberPasswordStore rememberPasswordStore;
   final DateTime? now;
   final List<PortalNotice>? initialNotices;
@@ -568,11 +571,22 @@ class _MelosAppState extends State<MelosApp> {
   bool _latestKyukoFetched = false;
   late final ChangeAlertNotifier _changeNotifier;
 
+  /// Keeps one headless WebView alive in the shared portal
+  /// environment so the WebView2 browser process — and the portal
+  /// session cookie it holds in memory — survives the gaps between
+  /// the app's transient login/feature WebViews (round 5; see
+  /// portal_session_keeper.dart). Windows-only in effect: elsewhere
+  /// the keeper's factory resolves to null and nothing runs.
+  final PortalSessionKeeper _sessionKeeper = PortalSessionKeeper();
+
   DateTime get _now => widget.now ?? DateTime.now();
 
   @override
   void initState() {
     super.initState();
+    if (widget.enableSessionKeeper) {
+      unawaited(_sessionKeeper.start());
+    }
     _portalCourses = widget.initialCourses;
     for (final term in AcademicTerm.values) {
       final courses = widget.initialCourses
@@ -610,6 +624,12 @@ class _MelosAppState extends State<MelosApp> {
     }
     unawaited(_hydrateChangeStore());
     _loadCredentials();
+  }
+
+  @override
+  void dispose() {
+    unawaited(_sessionKeeper.stop());
+    super.dispose();
   }
 
   Future<void> _loadCredentials() async {

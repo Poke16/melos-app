@@ -39,16 +39,26 @@ Future<WebViewEnvironment?>? _sharedEnvironmentFuture;
 /// creates a separate WebView2 environment object for every WebView
 /// instance (visible page, headless background session, every feature
 /// page). A single shared environment guarantees that all of them run
-/// in the same browser profile, so the portal session cookie set by a
-/// login is presented by every feature page instead of each page
-/// hitting the portal login wall again — the user reported having to
-/// re-enter their account on every feature page (2026-12-15).
+/// in the same browser profile, so persistent cookies and storage are
+/// shared by every feature page.
+///
+/// Sharing the profile is necessary but NOT sufficient for the login
+/// session itself: the portal session lives in session cookies, whose
+/// lifetime is the WebView2 browser process, not the profile. Round 4
+/// shipped this shared environment alone and the user still hit the
+/// login wall on every feature page (real device, 1.4.5), because
+/// every melos WebView is transient and the browser process exited in
+/// the gaps between pages. [PortalSessionKeeper] closes those gaps by
+/// keeping one WebView alive for the app's lifetime; see
+/// portal_session_keeper.dart.
 ///
 /// Only Windows needs (and supports) an explicit environment; on other
 /// platforms this resolves to null and WebViews keep their platform
 /// default behaviour. Creation failure also resolves to null: pages
 /// still load with the plugin default, just without the shared profile
-/// and the sRGB forcing.
+/// and the sRGB forcing. The outcome is logged either way (round 5:
+/// the previous silent fallback made it impossible to tell from a
+/// real-device run whether the environment had actually been created).
 Future<WebViewEnvironment?> sharedPortalWebViewEnvironment() {
   if (kIsWeb || defaultTargetPlatform != TargetPlatform.windows) {
     return Future<WebViewEnvironment?>.value(null);
@@ -58,10 +68,13 @@ Future<WebViewEnvironment?> sharedPortalWebViewEnvironment() {
 
 Future<WebViewEnvironment?> _createSharedEnvironment() async {
   try {
-    return await WebViewEnvironment.create(
+    final environment = await WebViewEnvironment.create(
       settings: portalWebViewEnvironmentSettings(),
     );
-  } on Exception {
+    debugPrint('[portal] shared WebView environment created');
+    return environment;
+  } on Exception catch (error) {
+    debugPrint('[portal] shared WebView environment creation FAILED: $error');
     return null;
   }
 }
