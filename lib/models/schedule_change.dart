@@ -204,6 +204,18 @@ AcademicTerm _termFromName(Object? value) {
   throw const FormatException('bad term');
 }
 
+/// 差分チェックへ渡す「休講・補講データが完全か」の判定。
+///
+/// 「まだ一度も取得していない」状態と「取得した結果 0 件」は別物である。
+/// 未取得のまま空リストを完全扱いで差分すると、基線が空の休講リストで
+/// 上書きされ、次に本物の一覧を取得したときに既存の休講・補講がすべて
+/// 「新規変更」と誤報される。取得済みフラグが立つまでは、解析が完全でも
+/// 不完全として扱い、差分も基線更新も行わない。
+bool resolveKyukoComplete({
+  required bool fetched,
+  required bool parseComplete,
+}) => fetched && parseComplete;
+
 /// 1 回の差分チェックの結果。
 class ScheduleChangeCheck {
   const ScheduleChangeCheck({

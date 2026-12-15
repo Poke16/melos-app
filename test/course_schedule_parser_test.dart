@@ -54,6 +54,31 @@ void main() {
     expect(schedule.courses.single.room, isNull);
   });
 
+  test('prefers the later schedule table in concatenated documents', () {
+    // 取得 HTML は主文書＋対象 iframe の連結。主文書側の週間
+    // スケジュール表が先に一致しても、後方の対象表を採る。
+    const concatenated = '''
+      <label><input type="radio" name="term" value="前期" checked>前期</label>
+      <table>
+        <tr><th>時限</th><th>月</th><th>火</th><th>水</th><th>木</th><th>金</th><th>土</th></tr>
+        <tr><th>1限</th><td>11111<br>架空メイン科目<br>架空担当教員 M</td>
+          <td>未登録</td><td>未登録</td><td>未登録</td><td>未登録</td><td>未登録</td></tr>
+      </table>
+      <table>
+        <tr><th>時限</th><th>月</th><th>火</th><th>水</th><th>木</th><th>金</th><th>土</th></tr>
+        <tr><th>2限</th><td>未登録</td><td>22222<br>架空対象科目<br>架空担当教員 T</td>
+          <td>未登録</td><td>未登録</td><td>未登録</td><td>未登録</td></tr>
+      </table>
+    ''';
+
+    final courses = parser.parse(concatenated);
+
+    expect(courses, hasLength(1));
+    expect(courses.single.name, '架空対象科目');
+    expect(courses.single.weekday, 2);
+    expect(courses.single.period, 2);
+  });
+
   test('uses the supplied term instead of serialized selected state', () {
     final schedule = parser.parseSchedule(
       fixture('fictional-week.html'),

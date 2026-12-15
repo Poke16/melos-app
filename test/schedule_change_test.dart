@@ -304,4 +304,25 @@ void main() {
       expect(ScheduleChange.tryFromJson({'id': 'x'}), isNull);
     });
   });
+
+  group('resolveKyukoComplete（未取得と 0 件の区別）', () {
+    test('未取得なら解析が完全でも不完全として扱う', () {
+      expect(
+        resolveKyukoComplete(fetched: false, parseComplete: true),
+        isFalse,
+      );
+      expect(
+        resolveKyukoComplete(fetched: false, parseComplete: false),
+        isFalse,
+      );
+    });
+
+    test('取得済みなら解析の完全性がそのまま効く', () {
+      expect(resolveKyukoComplete(fetched: true, parseComplete: true), isTrue);
+      expect(
+        resolveKyukoComplete(fetched: true, parseComplete: false),
+        isFalse,
+      );
+    });
+  });
 }

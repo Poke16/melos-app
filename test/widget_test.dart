@@ -230,6 +230,37 @@ void main() {
     expect(find.text('08:27'), findsWidgets);
   });
 
+  testWidgets(
+    'an unexpected credential-store failure shows the recovery page '
+    'instead of spinning forever',
+    (tester) async {
+      await tester.pumpWidget(
+        MelosApp(
+          credentialStore: ThrowingCredentialStore(),
+          rememberPasswordStore:
+              RememberPasswordStore(MemorySecureValueStore()),
+          enableStartupSilentLogin: false,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('認証情報を確認できませんでした。再試行してください。'), findsOneWidget);
+      expect(find.text('認証情報を確認しています…'), findsNothing);
+    },
+  );
+
+}
+
+/// 保存層が想定外の例外で失敗する [CredentialStore]（復旧画面の検証用）。
+class ThrowingCredentialStore implements CredentialStore {
+  @override
+  Future<PortalCredentials?> read() async =>
+      throw Exception('fictional storage failure');
+
+  @override
+  Future<void> write(PortalCredentials credentials) async {}
+
+  @override
+  Future<void> delete() async {}
 }
 
 class MemoryCredentialStore implements CredentialStore {

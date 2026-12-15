@@ -115,6 +115,35 @@ void main() {
     expect(notices.single.title, '架空の正常なお知らせ');
   });
 
+  test('includes the first row of a headerless notice table as data', () {
+    const headerless = '''
+      <table>
+        <tr><td>2026/04/01</td><td>架空の一件目のお知らせ</td></tr>
+        <tr><td>2026/04/02</td><td>架空の二件目のお知らせ</td></tr>
+      </table>
+    ''';
+
+    final notices = const PortalNoticeParser().parse(headerless);
+
+    expect(notices, hasLength(2));
+    expect(notices.first.title, '架空の一件目のお知らせ');
+    expect(notices.last.title, '架空の二件目のお知らせ');
+  });
+
+  test('still skips a non-data first row in a headerless table', () {
+    const headerlessWithCaptionRow = '''
+      <table>
+        <tr><td>お知らせ</td><td>一覧</td></tr>
+        <tr><td>2026/04/01</td><td>架空のお知らせ</td></tr>
+      </table>
+    ''';
+
+    final notices = const PortalNoticeParser().parse(headerlessWithCaptionRow);
+
+    expect(notices, hasLength(1));
+    expect(notices.single.title, '架空のお知らせ');
+  });
+
   test('does not treat a page heading alone as parsed content', () {
     expect(
       () => const PortalContentParser().parse('<h1>架空ページ見出し</h1>'),

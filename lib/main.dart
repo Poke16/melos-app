@@ -561,6 +561,11 @@ class _MelosAppState extends State<MelosApp> {
   late final ChangeStore _changeStore;
   List<KyukoEntry> _latestKyuko = <KyukoEntry>[];
   bool _latestKyukoComplete = true;
+
+  /// 休講・補講参照をこのセッションで一度でも取得できたかどうか。
+  /// 未取得の間は「0 件」と区別し、差分チェックを不完全扱いにして
+  /// 基線を空の休講リストで上書きしない（[resolveKyukoComplete]）。
+  bool _latestKyukoFetched = false;
   late final ChangeAlertNotifier _changeNotifier;
 
   DateTime get _now => widget.now ?? DateTime.now();
@@ -652,6 +657,14 @@ class _MelosAppState extends State<MelosApp> {
         _credentialsLoaded = true;
         _credentialsError = AppCopy.of(_language).authenticationLoadFailed;
       });
+    } on Exception {
+      // 上記以外の保存層の失敗でも「確認中」のまま固まらせず、
+      // 再試行できる復旧画面へ落とす。
+      if (!mounted) return;
+      setState(() {
+        _credentialsLoaded = true;
+        _credentialsError = AppCopy.of(_language).authenticationLoadFailed;
+      });
     }
   }
 
@@ -717,7 +730,10 @@ class _MelosAppState extends State<MelosApp> {
       latestKyuko: _latestKyuko,
       latestCourses: courses,
       now: now,
-      kyukoComplete: _latestKyukoComplete,
+      kyukoComplete: resolveKyukoComplete(
+        fetched: _latestKyukoFetched,
+        parseComplete: _latestKyukoComplete,
+      ),
       coursesComplete: _scheduleError == null,
       alreadyNotifiedIds: _changeNotifiedIds,
     );
@@ -745,6 +761,15 @@ class _MelosAppState extends State<MelosApp> {
               _isSameDay(change.date, now)) {
             _cancelledPeriods.add(change.period);
           }
+        }
+      }
+      // 今回取得できた当日の休講は、基線回（変更通知なし）でも
+      // 次回授業カードのスキップ対象へ反映する。水合時の基線シードと
+      // 同じ口径にそろえる（以前は新規変更として検出された場合だけ
+      // 反映され、初回基線に含まれる当日休講が次回起動まで効かなかった）。
+      for (final entry in _latestKyuko) {
+        if (entry.kind == KyukoKind.cancelled && _isSameDay(entry.date, now)) {
+          _cancelledPeriods.add(entry.period);
         }
       }
       if (newBaselineCache != null) {
@@ -830,6 +855,7 @@ class _MelosAppState extends State<MelosApp> {
       final kyuko = parseKyukoHoko(html, now: _now);
       _latestKyuko = kyuko.entries;
       _latestKyukoComplete = kyuko.isComplete;
+      _latestKyukoFetched = true;
       await _runChangeCheck();
     }
     } on PortalContentParseException {
@@ -842,6 +868,7 @@ class _MelosAppState extends State<MelosApp> {
       final kyuko = parseKyukoHoko(html, now: _now);
       _latestKyuko = kyuko.entries;
       _latestKyukoComplete = kyuko.isComplete;
+      _latestKyukoFetched = true;
       await _runChangeCheck();
     }
     }
@@ -997,6 +1024,7 @@ class _MelosAppState extends State<MelosApp> {
       _lastChangeCheckComplete = true;
       _latestKyuko = <KyukoEntry>[];
       _latestKyukoComplete = true;
+      _latestKyukoFetched = false;
       _cancelledPeriods = <int>{};
     });
     try {

@@ -37,7 +37,12 @@ class CourseScheduleParser {
         'The selected schedule term could not be determined.',
       );
     }
-    final scheduleTable = table.first;
+    // 取得 HTML は主文書＋対象 iframe の連結で、主文書側にも週間
+    // スケジュール等の「曜日見出し＋時限行」を満たす表がありうる。
+    // 対象 iframe は連結の後方にあるため、一致した表のうち最後の
+    // ものを採る（通知パーサの選表と同じ規約）。対象表が壊れて
+    // いれば従来どおり例外で響く失敗にし、別表へ静かに切り替えない。
+    final scheduleTable = table.last;
     final weekdayColumns = _weekdayColumns(scheduleTable);
     final courses = <CourseEntry>[];
 

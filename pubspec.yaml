@@ -1,7 +1,7 @@
 name: melos_app
 description: An unofficial MELOS student portal app skeleton.
 publish_to: 'none'
-version: 1.4.3+9
+version: 1.4.4+10
 
 environment:
   sdk: ^3.8.0

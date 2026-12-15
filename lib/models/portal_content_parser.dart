@@ -158,13 +158,28 @@ class PortalNoticeParser {
     final headerCells = _texts(_cells(rows.first));
     var dateIndex = _headerIndex(headerCells, _isDateHeader);
     var titleIndex = _headerIndex(headerCells, _isTitleHeader);
+    final hasExplicitHeader = dateIndex != null && titleIndex != null;
     if (dateIndex == null || titleIndex == null) {
       dateIndex = 0;
       titleIndex = 1;
     }
 
+    // 見出し行が明示されていない表（推測一致の候補）では、先頭行が
+    // 見出しではなくデータ行そのもののことがある。先頭行が
+    // 「日付＋タイトル」の形をしていればデータとして含める
+    // （以前は無条件に読み飛ばし、1 件目のお知らせが消えていた）。
+    Iterable<Element> bodyRows = rows.skip(1);
+    if (!hasExplicitHeader) {
+      final firstCells = _texts(_cells(rows.first));
+      if (firstCells.length > titleIndex &&
+          _datePattern.hasMatch(firstCells[dateIndex]) &&
+          firstCells[titleIndex].isNotEmpty) {
+        bodyRows = rows;
+      }
+    }
+
     final notices = <PortalNotice>[];
-    for (final row in rows.skip(1)) {
+    for (final row in bodyRows) {
       final cells = _texts(_cells(row));
       if (cells.isEmpty || cells.every((cell) => cell.isEmpty)) continue;
       if (dateIndex >= cells.length || titleIndex >= cells.length) {
