@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'models/bus_schedule.dart';
+import 'models/capture_status.dart';
 import 'models/page_cache.dart';
 import 'models/course_schedule_parser.dart';
 import 'models/portal_nav.dart';
@@ -55,6 +56,10 @@ class AppCopy {
     required this.periodLabel,
     required this.noMoreCoursesToday,
     required this.noCoursesToday,
+    required this.nextCourseNotLoaded,
+    required this.captureRunning,
+    required this.captureSucceeded,
+    required this.captureFailed,
     required this.portalData,
     required this.loginTitle,
     required this.studentId,
@@ -130,6 +135,10 @@ class AppCopy {
   final String periodLabel;
   final String noMoreCoursesToday;
   final String noCoursesToday;
+  final String nextCourseNotLoaded;
+  final String captureRunning;
+  final String captureSucceeded;
+  final String captureFailed;
   final String portalData;
   final String loginTitle;
   final String studentId;
@@ -211,6 +220,10 @@ class AppCopy {
     periodLabel: '{n}限',
     noMoreCoursesToday: '今日の授業は終了しました',
     noCoursesToday: '今日は授業がありません',
+    nextCourseNotLoaded: '時間割はまだ読み込まれていません',
+    captureRunning: '読み取り中…',
+    captureSucceeded: '前回の読み取り：成功（{count}件）',
+    captureFailed: '前回の読み取り：失敗（{reason}）',
     portalData: 'ポータルから読み取ったデータ（端末内のみ）',
     loginTitle: 'MELOS にログイン',
     studentId: '学籍番号',
@@ -293,6 +306,10 @@ class AppCopy {
     periodLabel: '第 {n} 节',
     noMoreCoursesToday: '今天的课程已结束',
     noCoursesToday: '今天没有课程',
+    nextCourseNotLoaded: '尚未读取课表，暂时无法判断',
+    captureRunning: '正在读取…',
+    captureSucceeded: '上次读取：成功（{count} 条）',
+    captureFailed: '上次读取：失败（{reason}）',
     portalData: '从门户读取的数据（仅保留在本机内存）',
     loginTitle: '登录 MELOS',
     studentId: '学号',
@@ -377,6 +394,10 @@ class AppCopy {
     periodLabel: 'Period {n}',
     noMoreCoursesToday: 'No more classes today',
     noCoursesToday: 'No classes today',
+    nextCourseNotLoaded: 'Timetable has not been loaded yet',
+    captureRunning: 'Reading…',
+    captureSucceeded: 'Last read: succeeded ({count} items)',
+    captureFailed: 'Last read: failed ({reason})',
     portalData: 'Read from the portal (kept in device memory only)',
     loginTitle: 'Sign in to MELOS',
     studentId: 'Student ID',
@@ -469,6 +490,57 @@ String formatStaleTime(DateTime time) {
   return '${time.month}/${time.day} $hour:$minute';
 }
 
+/// 抓取状态的小字文案（原生页面的空态/错误态下方显示）。
+/// 未抓过返回 null（不渲染）；失败时原因代码原样带出，
+/// 与 [portal] 诊断日志同口径，便于真机对照定位断点。
+String? captureStatusText(CaptureStatus status, AppCopy copy) {
+  switch (status.phase) {
+    case CapturePhase.notStarted:
+      return null;
+    case CapturePhase.running:
+      return copy.captureRunning;
+    case CapturePhase.succeeded:
+      final base = copy.captureSucceeded.replaceFirst(
+        '{count}',
+        '${status.itemCount ?? 0}',
+      );
+      final at = status.updatedAt;
+      return at == null ? base : '$base・${formatStaleTime(at)}';
+    case CapturePhase.failed:
+      final base = copy.captureFailed.replaceFirst(
+        '{reason}',
+        status.failureReason ?? 'unknown',
+      );
+      final at = status.updatedAt;
+      return at == null ? base : '$base・${formatStaleTime(at)}';
+  }
+}
+
+class _CaptureStatusLine extends StatelessWidget {
+  const _CaptureStatusLine({required this.status, required this.copy});
+
+  final CaptureStatus status;
+  final AppCopy copy;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = captureStatusText(status, copy);
+    if (text == null) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Text(
+        text,
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: status.phase == CapturePhase.failed
+              ? theme.colorScheme.error
+              : theme.colorScheme.onSurfaceVariant,
+        ),
+      ),
+    );
+  }
+}
+
 class _StaleDataBanner extends StatelessWidget {
   const _StaleDataBanner({required this.text});
 
@@ -500,6 +572,8 @@ class MelosApp extends StatefulWidget {
     @visibleForTesting this.now,
     @visibleForTesting this.initialNotices,
     @visibleForTesting this.initialNoticesError,
+    @visibleForTesting this.initialScheduleCaptureStatus,
+    @visibleForTesting this.initialNoticesCaptureStatus,
     @visibleForTesting this.initialFunctionContent,
     @visibleForTesting this.initialFunctionError,
     @visibleForTesting this.initialScheduleError,
@@ -521,6 +595,8 @@ class MelosApp extends StatefulWidget {
   final DateTime? now;
   final List<PortalNotice>? initialNotices;
   final String? initialNoticesError;
+  final CaptureStatus? initialScheduleCaptureStatus;
+  final CaptureStatus? initialNoticesCaptureStatus;
   final PortalContent? initialFunctionContent;
   final String? initialFunctionError;
   final String? initialScheduleError;
@@ -550,6 +626,13 @@ class _MelosAppState extends State<MelosApp> {
   String? _scheduleError;
   PageCache<List<PortalNotice>>? _noticesCache;
   String? _noticesError;
+
+  /// 抓取链路的可观测状态（第 6 轮）：每次读取课表/通知的成败、
+  /// 条数与失败原因，渲染到原生页面的空态小字里。此前抓取失败
+  /// 只剩 WebView 页内一闪而过的 snackbar，原生侧与「未读取」
+  /// 无法区分，真机实测只能看到空列表、定位不了断点。
+  CaptureStatus _scheduleStatus = const CaptureStatus.notStarted();
+  CaptureStatus _noticesStatus = const CaptureStatus.notStarted();
   PortalFunction? _selectedFunction;
   PageCache<PortalContent>? _functionCache;
   String? _functionError;
@@ -600,6 +683,12 @@ class _MelosAppState extends State<MelosApp> {
       _noticesCache = PageCache.now(widget.initialNotices!, fetchedAt: _now);
     }
     _noticesError = widget.initialNoticesError;
+    if (widget.initialScheduleCaptureStatus != null) {
+      _scheduleStatus = widget.initialScheduleCaptureStatus!;
+    }
+    if (widget.initialNoticesCaptureStatus != null) {
+      _noticesStatus = widget.initialNoticesCaptureStatus!;
+    }
     if (widget.initialFunctionContent != null) {
       _functionCache = PageCache.now(
         widget.initialFunctionContent!,
@@ -849,11 +938,19 @@ class _MelosAppState extends State<MelosApp> {
             .expand((cache) => cache.data)
             .toList();
         _scheduleError = null;
+        _scheduleStatus = _scheduleStatus.succeeded(
+          count: schedule.courses.length,
+          at: _now,
+        );
       });
     unawaited(_runChangeCheck());
-    } on ScheduleParseException {
+    } on ScheduleParseException catch (error) {
       setState(() {
         _scheduleError = copy.scheduleParseFailed;
+        _scheduleStatus = _scheduleStatus.failed(
+          reason: 'parse_failed: ${error.message}',
+          at: _now,
+        );
       });
     unawaited(_runChangeCheck());
     }
@@ -878,11 +975,13 @@ class _MelosAppState extends State<MelosApp> {
       _latestKyukoFetched = true;
       await _runChangeCheck();
     }
-    } on PortalContentParseException {
+    } on PortalContentParseException catch (error) {
       if (!mounted) return;
       setState(() {
         _selectedFunction = function;
-        _functionError = AppCopy.of(_language).portalContentParseFailed;
+        _functionError =
+            '${AppCopy.of(_language).portalContentParseFailed}'
+            '（parse_failed: ${error.message}）';
       });
     if (function.name == '休講補講参照') {
       final kyuko = parseKyukoHoko(html, now: _now);
@@ -901,11 +1000,19 @@ class _MelosAppState extends State<MelosApp> {
       setState(() {
         _noticesCache = PageCache.now(notices, fetchedAt: _now);
         _noticesError = null;
+        _noticesStatus = _noticesStatus.succeeded(
+          count: notices.length,
+          at: _now,
+        );
       });
-    } on PortalContentParseException {
+    } on PortalContentParseException catch (error) {
       if (!mounted) return;
       setState(() {
         _noticesError = AppCopy.of(_language).noticesParseFailed;
+        _noticesStatus = _noticesStatus.failed(
+          reason: 'parse_failed: ${error.message}',
+          at: _now,
+        );
       });
     }
   }
@@ -913,6 +1020,7 @@ class _MelosAppState extends State<MelosApp> {
   void _startScheduleRead(AppCopy copy) {
     setState(() {
       _scheduleError = null;
+      _scheduleStatus = _scheduleStatus.running(at: _now);
     });
     final function = portalFunctions.firstWhere(
       (item) => item.name == '履修登録状況照会',
@@ -923,9 +1031,28 @@ class _MelosAppState extends State<MelosApp> {
   void _startNoticesRead(AppCopy copy) {
     setState(() {
       _noticesError = null;
+      _noticesStatus = _noticesStatus.running(at: _now);
     });
     final function = portalFunctions.firstWhere((item) => item.name == '新着掲示');
     _openPortal(copy, function: function);
+  }
+
+  /// WebView 侧抓取失败的上报入口（portal_web_view 的 onCaptureFailed）。
+  /// 解析阶段的失败由 _readSchedule / _readNotices 自己记，
+  /// 这里只接导航/探针/抓取阶段的失败。
+  void _handleCaptureFailed(String target, String reason) {
+    if (!mounted) return;
+    setState(() {
+      switch (target) {
+        case 'schedule':
+          _scheduleStatus = _scheduleStatus.failed(reason: reason, at: _now);
+        case 'notices':
+          _noticesStatus = _noticesStatus.failed(reason: reason, at: _now);
+        case 'function':
+          _functionError =
+              '${AppCopy.of(_language).portalContentParseFailed}（$reason）';
+      }
+    });
   }
 
   void _openFunction(AppCopy copy, PortalFunction fn) {
@@ -974,6 +1101,7 @@ class _MelosAppState extends State<MelosApp> {
       silentLoginFailedMessage: copy.silentLoginFailed,
       readScheduleLabel: copy.readSchedule,
       onScheduleHtml: _readSchedule,
+      onCaptureFailed: _handleCaptureFailed,
       onNoticesHtml: function?.name == '新着掲示' ? _readNotices : null,
       onFunctionHtml: contentFunction != null
           ? (html) => _readFunctionContent(contentFunction, html)
@@ -1015,7 +1143,33 @@ class _MelosAppState extends State<MelosApp> {
       backgroundSessionEntry = entry;
       navigator.overlay!.insert(entry);
     } else {
-      navigator.push(MaterialPageRoute<void>(builder: (_) => page));
+      final route = navigator.push(
+        MaterialPageRoute<void>(builder: (_) => page),
+      );
+      // 中断守护：抓取进行中用户手动返回/页面被关时，把仍停在
+      // 「进行中」的状态落为 interrupted 失败，避免原生页永远
+      // 显示读取中、也避免把「没抓完」误当「没有数据」。
+      // 成功路径里页面是解析回调写入终态后才 pop 的，到这里
+      // 状态已不是 running，本守护天然无操作。
+      unawaited(
+        route.then((_) {
+          if (!mounted) return;
+          setState(() {
+            if (_scheduleStatus.phase == CapturePhase.running) {
+              _scheduleStatus = _scheduleStatus.failed(
+                reason: 'interrupted',
+                at: _now,
+              );
+            }
+            if (_noticesStatus.phase == CapturePhase.running) {
+              _noticesStatus = _noticesStatus.failed(
+                reason: 'interrupted',
+                at: _now,
+              );
+            }
+          });
+        }),
+      );
     }
   }
 
@@ -1032,8 +1186,10 @@ class _MelosAppState extends State<MelosApp> {
       _scheduleCache.clear();
       _portalCourses = null;
       _scheduleError = null;
+      _scheduleStatus = const CaptureStatus.notStarted();
       _noticesCache = null;
       _noticesError = null;
+      _noticesStatus = const CaptureStatus.notStarted();
       _selectedFunction = null;
       _functionCache = null;
       _functionError = null;
@@ -1173,6 +1329,7 @@ class _MelosAppState extends State<MelosApp> {
                     copy: copy,
                     courses: _portalCourses,
                     scheduleError: _scheduleError,
+                    captureStatus: _scheduleStatus,
                     scheduleFetchedAt: {
                       for (final entry in _scheduleCache.entries)
                         entry.key: entry.value.fetchedAt,
@@ -1185,6 +1342,7 @@ class _MelosAppState extends State<MelosApp> {
                     copy: copy,
                     notices: _noticesCache?.data,
                     error: _noticesError,
+                    captureStatus: _noticesStatus,
                     staleFetchedAt: _noticesCache?.fetchedAt,
                     onReadNotices: () => _startNoticesRead(copy),
                     onOpenNotice: (notice) => _openNotice(copy, notice),
@@ -1400,12 +1558,18 @@ class _NextCourseCard extends StatelessWidget {
     required this.copy,
     required this.next,
     required this.hasCoursesToday,
+    required this.coursesLoaded,
     required this.onShowTimetable,
   });
 
   final AppCopy copy;
   final TodayCourseItem? next;
   final bool hasCoursesToday;
+
+  /// 课表是否已成功读取过。未取得时 next 恒为 null，但那是
+  /// 「不知道有没有课」，绝不能断言「今日は授業がありません」
+  /// （第 6 轮：1.4.6 真机在有课的周二误报过此文案）。
+  final bool coursesLoaded;
   final VoidCallback onShowTimetable;
 
   @override
@@ -1413,7 +1577,13 @@ class _NextCourseCard extends StatelessWidget {
     final theme = Theme.of(context);
     final item = next;
     final Widget tile;
-    if (item == null) {
+    if (item == null && !coursesLoaded) {
+      tile = ListTile(
+        leading: const Icon(Icons.cloud_download_outlined),
+        title: Text(copy.nextCourseNotLoaded),
+        onTap: onShowTimetable,
+      );
+    } else if (item == null) {
       tile = ListTile(
         leading: const Icon(Icons.event_busy_outlined),
         title: Text(
@@ -1517,6 +1687,7 @@ class _HomePage extends StatelessWidget {
           copy: copy,
           next: next,
           hasCoursesToday: hasCoursesToday,
+          coursesLoaded: courses != null,
           onShowTimetable: onShowTimetable,
         ),
         const SizedBox(height: 16),
@@ -1599,6 +1770,7 @@ class _TimetablePage extends StatefulWidget {
     required this.scheduleError,
     required this.onReadSchedule,
     required this.scheduleFetchedAt,
+    this.captureStatus = const CaptureStatus.notStarted(),
     this.now,
   });
 
@@ -1607,6 +1779,7 @@ class _TimetablePage extends StatefulWidget {
   final String? scheduleError;
   final VoidCallback onReadSchedule;
   final Map<AcademicTerm, DateTime> scheduleFetchedAt;
+  final CaptureStatus captureStatus;
   final DateTime? now;
 
   @override
@@ -1655,6 +1828,7 @@ class _TimetablePageState extends State<_TimetablePage> {
           label: Text(copy.readSchedule),
         ),
         const SizedBox(height: 12),
+        _CaptureStatusLine(status: widget.captureStatus, copy: copy),
         SegmentedButton<AcademicTerm>(
           segments: [
             ButtonSegment<AcademicTerm>(
@@ -2109,6 +2283,7 @@ class _NoticesPage extends StatelessWidget {
     required this.onReadNotices,
     required this.onOpenNotice,
     required this.staleFetchedAt,
+    this.captureStatus = const CaptureStatus.notStarted(),
   });
 
   final AppCopy copy;
@@ -2117,6 +2292,7 @@ class _NoticesPage extends StatelessWidget {
   final VoidCallback onReadNotices;
   final ValueChanged<PortalNotice> onOpenNotice;
   final DateTime? staleFetchedAt;
+  final CaptureStatus captureStatus;
 
   @override
   Widget build(BuildContext context) {
@@ -2130,6 +2306,7 @@ class _NoticesPage extends StatelessWidget {
           label: Text(copy.readNotices),
         ),
         const SizedBox(height: 12),
+        _CaptureStatusLine(status: captureStatus, copy: copy),
         if (error != null &&
             notices != null &&
             notices!.isNotEmpty &&
