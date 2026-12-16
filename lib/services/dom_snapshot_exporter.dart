@@ -15,7 +15,14 @@ class DomSnapshotExporter {
   /// 目标目录提供者；null 时用应用文档目录。
   final Future<Directory> Function()? directoryProvider;
 
-  Future<File> save(DomSnapshot snapshot, {DateTime? now}) async {
+  /// [label] 为文件名后缀（如 notices / schedule）：第 8 轮起
+  /// 一次导出可含多个目标功能页，同秒保存多份时靠 label 区分，
+  /// 不再互相覆盖。
+  Future<File> save(
+    DomSnapshot snapshot, {
+    DateTime? now,
+    String? label,
+  }) async {
     final provider = directoryProvider ?? getApplicationDocumentsDirectory;
     final directory = await provider();
     if (!await directory.exists()) {
@@ -27,7 +34,10 @@ class DomSnapshotExporter {
         .split('T')
         .join('-')
         .replaceAll(RegExp(r'-\d{3}.*$'), '');
-    final file = File('${directory.path}/melos-dom-snapshot-$stamp.json');
+    final suffix = label == null ? '' : '-$label';
+    final file = File(
+      '${directory.path}/melos-dom-snapshot-$stamp$suffix.json',
+    );
     await file.writeAsString(snapshot.toExportJsonString(), flush: true);
     return file;
   }

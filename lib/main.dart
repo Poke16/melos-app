@@ -1210,7 +1210,18 @@ class _MelosAppState extends State<MelosApp> {
     }
   }
 
+  /// 读取改走后台会话（第 8 轮）：抓取在专用的 headless
+  /// WebView 里跑，与可见浏览完全隔离。1.4.8 真机实测中抓取
+  /// 寄生在可见门户页路由上，用户关掉页面（或页面被关）时
+  /// 路由 pop 守护把进行中的状态落成 interrupted——抓取既慢
+  /// （深链＋等待可达数十秒）又暴露在用户操作面里，结构上
+  /// 必然被打断。后台会话没有路由可 pop，用户切换原生页、
+  /// 打开/关闭可见门户页都碰不到它；终态由抓取流程自己保证
+  /// （产物交付/失败上报/会话异常结束时补报，见
+  /// portal_web_view 的 _capturePendingTarget）。
+  /// 进行中重复点读取直接忽略，不叠加后台会话。
   void _startScheduleRead(AppCopy copy) {
+    if (_scheduleStatus.phase == CapturePhase.running) return;
     setState(() {
       _scheduleError = null;
       _scheduleStatus = _scheduleStatus.running(at: _now);
@@ -1218,16 +1229,35 @@ class _MelosAppState extends State<MelosApp> {
     final function = portalFunctions.firstWhere(
       (item) => item.name == '履修登録状況照会',
     );
-    _openPortal(copy, function: function);
+    _openPortal(copy, function: function, backgroundSession: true);
   }
 
   void _startNoticesRead(AppCopy copy) {
+    if (_noticesStatus.phase == CapturePhase.running) return;
     setState(() {
       _noticesError = null;
       _noticesStatus = _noticesStatus.running(at: _now);
     });
     final function = portalFunctions.firstWhere((item) => item.name == '新着掲示');
-    _openPortal(copy, function: function);
+    _openPortal(copy, function: function, backgroundSession: true);
+  }
+
+  PortalFunction _functionByName(String name) =>
+      portalFunctions.firstWhere((item) => item.name == name);
+
+  /// 「ページ構造を書き出す」（第 8 轮改法）：入口保持在
+  /// マイページ与原生お知らせ/時間割页、文案不变；打开的
+  /// 门户页先把目标功能页加载进 main-frame 并等内容就绪再
+  /// 快照，不再只拍首页外壳（第 7 轮的导出就这样导错过一次）。
+  /// マイページ入口一次导两个目标，原生页入口导本页目标。
+  void _openStructureExport(AppCopy copy, List<String> functionNames) {
+    _openPortal(
+      copy,
+      structureExport: true,
+      exportFunctions: [
+        for (final name in functionNames) _functionByName(name),
+      ],
+    );
   }
 
   /// WebView 侧抓取失败的上报入口（portal_web_view 的 onCaptureFailed）。
@@ -1282,6 +1312,7 @@ class _MelosAppState extends State<MelosApp> {
     bool backgroundSession = false,
     String? initialChildTitle,
     bool structureExport = false,
+    List<PortalFunction>? exportFunctions,
   }) {
     final navigator = _navigatorKey.currentState;
     if (navigator == null) {
@@ -1306,6 +1337,7 @@ class _MelosAppState extends State<MelosApp> {
       readScheduleLabel: copy.readSchedule,
       onScheduleHtml: _readSchedule,
       enableStructureExport: structureExport,
+      exportTargets: exportFunctions ?? const [],
       onCaptureFailed: _handleCaptureFailed,
       onNoticesHtml: function?.name == '新着掲示' ? _readNotices : null,
       onFunctionHtml: contentFunction != null
@@ -1348,34 +1380,14 @@ class _MelosAppState extends State<MelosApp> {
       backgroundSessionEntry = entry;
       navigator.overlay!.insert(entry);
     } else {
-      final route = navigator.push(
-        MaterialPageRoute<void>(builder: (_) => page),
-      );
-      // 中断守护：抓取进行中用户手动返回/页面被关时，把仍停在
-      // 「进行中」的状态落为 interrupted 失败，避免原生页永远
-      // 显示读取中、也避免把「没抓完」误当「没有数据」。
-      // 成功路径里页面是解析回调写入终态后才 pop 的，到这里
-      // 状态已不是 running，本守护天然无操作。
-      unawaited(
-        route.then((_) {
-          if (!mounted) return;
-          setState(() {
-            if (_scheduleStatus.phase == CapturePhase.running) {
-              _scheduleStatus = _scheduleStatus.failed(
-                reason: 'interrupted',
-                at: _now,
-              );
-            }
-            if (_noticesStatus.phase == CapturePhase.running) {
-              _noticesStatus = _noticesStatus.failed(
-                reason: 'interrupted',
-                at: _now,
-              );
-            }
-          });
-        }),
-      );
+      navigator.push(MaterialPageRoute<void>(builder: (_) => page));
     }
+    // 第 6 轮曾在这里挂「路由 pop 时把进行中状态落为
+    // interrupted」的中断守护，第 8 轮删除：课表/通知抓取已
+    // 改走后台会话（没有路由可 pop），守护仅剩的触发面反而
+    // 是误伤——后台抓取进行中用户打开又关掉任意可见门户页，
+    // 都会把无辜的进行中状态打成 interrupted。终态改由抓取
+    // 流程自己保证（见 _startScheduleRead 的说明）。
   }
 
   Future<void> _clearCredentials() async {
@@ -1541,6 +1553,8 @@ class _MelosAppState extends State<MelosApp> {
                         entry.key: entry.value.fetchedAt,
                     },
                     onReadSchedule: () => _startScheduleRead(copy),
+                    onExportStructure: () =>
+                        _openStructureExport(copy, ['履修登録状況照会']),
                     now: widget.now,
                   ),
                   BusPage(copy: copy, now: widget.now),
@@ -1552,6 +1566,8 @@ class _MelosAppState extends State<MelosApp> {
                     staleFetchedAt: _noticesCache?.fetchedAt,
                     onReadNotices: () => _startNoticesRead(copy),
                     onOpenNotice: (notice) => _openNotice(copy, notice),
+                    onExportStructure: () =>
+                        _openStructureExport(copy, ['新着掲示']),
                   ),
                   _AllFunctionsPage(
                     copy: copy,
@@ -1573,8 +1589,10 @@ class _MelosAppState extends State<MelosApp> {
                     isAuthenticated: _hasCredentials,
                     selectedLanguage: _language,
                     onOpenPortal: () => _openPortal(copy),
-                    onExportStructure: () =>
-                        _openPortal(copy, structureExport: true),
+                    onExportStructure: () => _openStructureExport(copy, [
+                      '新着掲示',
+                      '履修登録状況照会',
+                    ]),
                     onClearCredentials: _clearCredentials,
                     rememberPassword: _rememberPassword,
                     onRememberPasswordChanged: _setRememberPassword,
@@ -1987,6 +2005,7 @@ class _TimetablePage extends StatefulWidget {
     required this.courses,
     required this.scheduleError,
     required this.onReadSchedule,
+    required this.onExportStructure,
     required this.scheduleFetchedAt,
     this.captureStatus = const CaptureStatus.notStarted(),
     this.now,
@@ -1996,6 +2015,7 @@ class _TimetablePage extends StatefulWidget {
   final List<CourseEntry>? courses;
   final String? scheduleError;
   final VoidCallback onReadSchedule;
+  final VoidCallback onExportStructure;
   final Map<AcademicTerm, DateTime> scheduleFetchedAt;
   final CaptureStatus captureStatus;
   final DateTime? now;
@@ -2047,6 +2067,13 @@ class _TimetablePageState extends State<_TimetablePage> {
         ),
         const SizedBox(height: 12),
         _CaptureStatusLine(status: widget.captureStatus, copy: copy),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton(
+            onPressed: widget.onExportStructure,
+            child: Text(copy.exportStructure),
+          ),
+        ),
         SegmentedButton<AcademicTerm>(
           segments: [
             ButtonSegment<AcademicTerm>(
@@ -2500,6 +2527,7 @@ class _NoticesPage extends StatelessWidget {
     required this.error,
     required this.onReadNotices,
     required this.onOpenNotice,
+    required this.onExportStructure,
     required this.staleFetchedAt,
     this.captureStatus = const CaptureStatus.notStarted(),
   });
@@ -2509,6 +2537,7 @@ class _NoticesPage extends StatelessWidget {
   final String? error;
   final VoidCallback onReadNotices;
   final ValueChanged<PortalNotice> onOpenNotice;
+  final VoidCallback onExportStructure;
   final DateTime? staleFetchedAt;
   final CaptureStatus captureStatus;
 
@@ -2525,6 +2554,13 @@ class _NoticesPage extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         _CaptureStatusLine(status: captureStatus, copy: copy),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton(
+            onPressed: onExportStructure,
+            child: Text(copy.exportStructure),
+          ),
+        ),
         if (error != null &&
             notices != null &&
             notices!.isNotEmpty &&

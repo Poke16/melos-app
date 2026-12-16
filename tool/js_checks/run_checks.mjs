@@ -18,6 +18,7 @@
 // README）。
 
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import http from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { JSDOM } from 'jsdom';
@@ -287,6 +288,152 @@ async function buildSyntheticFixture() {
   };
 }
 
+// ---------- 第 8 轮：main-frame 就绪等待脚本 ----------
+//
+// portalMainFrameWaitFunctionBody 从 Dart 源码原样抽出，套上
+// 与 Dart 侧 callAsyncJavaScript 相同的 arguments 注入，在带
+// 真实 iframe 加载的 jsdom 里跑（本地 HTTP 服务器喂帧文档，
+// 让 URL 变化与 load 事件都是真的）。
+
+const portalWaitBody = extractBody('portalMainFrameWaitFunctionBody');
+
+const frameScheduleHtml = `<!DOCTYPE html><html><body>
+  <div><span>前期</span><span class="active">後期</span></div>
+  <table><tbody>
+    <tr><th></th><th>月</th><th>火</th><th>水</th><th>木</th><th>金</th><th>土</th></tr>
+    <tr><th>1限</th><td>00000<br>文文文<br>文文文文</td><td></td><td></td><td></td><td></td><td></td></tr>
+  </tbody></table>
+</body></html>`;
+
+function runWait(window, target, mode) {
+  // 与 Dart 侧 callAsyncJavaScript 的 arguments 同口径：
+  // target/timeoutMs/quietMs/mode 以同名变量注入函数体。
+  const prelude =
+    `const target = ${JSON.stringify(target)};` +
+    'const timeoutMs = 12000;' +
+    'const quietMs = 150;' +
+    `const mode = ${JSON.stringify(mode)};`;
+  return window.eval(`(async () => { ${prelude}\n${portalWaitBody} })()`);
+}
+
+async function scenarioMainFrameWait() {
+  const server = http.createServer((req, res) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    if (req.url === '/frame') {
+      res.end(frameScheduleHtml);
+    } else if (req.url === '/top-blank') {
+      res.end(
+        '<!DOCTYPE html><html><body>' +
+          '<div class="portlet" id="main-frame"><iframe></iframe></div>' +
+          '</body></html>',
+      );
+    } else {
+      res.end(
+        '<!DOCTYPE html><html><body>' +
+          '<div class="portlet" id="main-frame"><iframe src="/frame"></iframe></div>' +
+          '</body></html>',
+      );
+    }
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    // W2：iframe 导航到功能页文档后，load 模式应判就绪。
+    {
+      const dom = new JSDOM('', {
+        url: `${base}/top`,
+        runScripts: 'dangerously',
+        resources: 'usable',
+      });
+      const html = await (await fetch(`${base}/top`)).text();
+      dom.window.document.write(html);
+      dom.window.document.close();
+      const iframe = dom.window.document.querySelector('#main-frame iframe');
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(
+          () => reject(new Error('iframe load timeout')),
+          5000,
+        );
+        iframe.addEventListener('load', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+      const result = await runWait(dom.window, 'schedule', 'load');
+      check('W2 load 模式：iframe 已加载课表 → ready', result.ready === true);
+      check('W2 framePath 指向 main-frame 的 iframe', result.framePath === 'top/iframe[0]');
+      check(
+        'W2 帧诊断带命中数',
+        result.frames.length === 1 && result.frames[0].hitCount >= 1,
+      );
+      dom.window.close();
+    }
+    // W3：reload 模式（学期切换）：同文档内重渲染、变化停稳后判就绪。
+    {
+      const dom = new JSDOM('', {
+        url: `${base}/top`,
+        runScripts: 'dangerously',
+        resources: 'usable',
+      });
+      const html = await (await fetch(`${base}/top`)).text();
+      dom.window.document.write(html);
+      dom.window.document.close();
+      const iframe = dom.window.document.querySelector('#main-frame iframe');
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(
+          () => reject(new Error('iframe load timeout')),
+          5000,
+        );
+        iframe.addEventListener('load', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+      const pending = runWait(dom.window, 'schedule', 'reload');
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      // 模拟学期切换后的同文档重渲染：换掉课表内容。
+      iframe.contentWindow.document.body.innerHTML =
+        '<div><span class="active">前期</span><span>後期</span></div>' +
+        '<table><tbody>' +
+        '<tr><th></th><th>月</th><th>火</th><th>水</th><th>木</th><th>金</th><th>土</th></tr>' +
+        '<tr><th>2限</th><td></td><td>00000<br>文文<br>文文文</td><td></td><td></td><td></td><td></td></tr>' +
+        '</tbody></table>';
+      const result = await pending;
+      check('W3 reload 模式：重渲染停稳 → ready', result.ready === true);
+      check(
+        'W3 finishReason=ready_after_reload',
+        result.finishReason === 'ready_after_reload',
+      );
+      dom.window.close();
+    }
+    // W1：iframe 一直空白（真实导出当时的形态）→ 超时且
+    // ready=false，帧诊断 url 为 about:blank、零命中。
+    // 等待脚本超时固定 12 秒，本场景如实等满。
+    {
+      const dom = new JSDOM('', {
+        url: `${base}/top-blank`,
+        runScripts: 'dangerously',
+        resources: 'usable',
+      });
+      const html = await (await fetch(`${base}/top-blank`)).text();
+      dom.window.document.write(html);
+      dom.window.document.close();
+      const result = await runWait(dom.window, 'schedule', 'load');
+      check('W1 空白 iframe → ready=false', result.ready === false);
+      check('W1 finishReason=timeout', result.finishReason === 'timeout');
+      check(
+        'W1 帧诊断：url=nullblank（与真实快照的表示一致）、零命中',
+        result.frames.length === 1 &&
+          result.frames[0].url === 'nullblank' &&
+          result.frames[0].hitCount === 0,
+      );
+      dom.window.close();
+    }
+  } finally {
+    server.close();
+  }
+}
+
 await scenarioExtractionIframeHit();
 await scenarioExtractionTimeout();
 await scenarioExtractionDynamic();
@@ -294,6 +441,7 @@ await scenarioExtractionLoginPage();
 await scenarioExtractionQuietPeriod();
 await scenarioSnapshotSanitize();
 await scenarioSnapshotFrames();
+await scenarioMainFrameWait();
 
 if (process.argv.includes('--write-fixture')) {
   const fixture = await buildSyntheticFixture();

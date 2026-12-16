@@ -18,6 +18,11 @@
 ///   .parserProducedNothing]——解析本身没产出（rawParsedCount
 ///   == 0，含解析器抛异常）。
 /// * [CaptureOutcome.success]：过滤后条数 > 0。
+///
+/// 第 8 轮追加 [MainFrameReadiness]：真实快照证明功能页在门户
+/// 首页 `#main-frame` portlet 的 iframe 里异步加载，抓取前的
+/// 就绪等待结论（ready/超时、就绪帧 URL）随诊断一并留存，
+/// 四态之外再细分「iframe 根本没加载出来」这一段断点。
 library;
 
 /// 抓取四态。
@@ -88,9 +93,68 @@ class FrameDiagnostic {
   };
 }
 
+/// main-frame 就绪等待的结果（第 8 轮）。
+///
+/// 2026-12-16 真机导出的真实快照证明功能页住在门户首页
+/// `#main-frame` portlet 内的 iframe 里、由门户 JS 异步加载；
+/// 抓取前先用等待脚本（services/portal_scripts.dart 的
+/// portalMainFrameWaitFunctionBody）确认该 iframe 的文档已换成
+/// 功能页且目标形状已出现，结果定型为本模型随诊断留存：
+/// [ready] 为 false 时抓取仍会继续走提取（由解析器与四态裁决），
+/// 但小字与日志能直接看出卡在「iframe 没加载出来」这一段。
+class MainFrameReadiness {
+  const MainFrameReadiness({
+    required this.ready,
+    required this.finishReason,
+    required this.elapsedMs,
+    required this.framePath,
+    required this.frameUrl,
+    required this.frames,
+  });
+
+  /// 由等待脚本的回传值构造。
+  factory MainFrameReadiness.fromScriptResult(Map<dynamic, dynamic> value) {
+    int asInt(Object? item) => item is num ? item.toInt() : 0;
+    final rawFrames = value['frames'];
+    return MainFrameReadiness(
+      ready: value['ready'] == true,
+      finishReason: value['finishReason']?.toString() ?? 'unknown',
+      elapsedMs: asInt(value['elapsedMs']),
+      framePath: value['framePath']?.toString(),
+      frameUrl: value['frameUrl']?.toString(),
+      frames: List.unmodifiable([
+        if (rawFrames is List)
+          for (final frame in rawFrames)
+            if (frame is Map) FrameDiagnostic.fromJson(frame),
+      ]),
+    );
+  }
+
+  /// 双条件是否成立（iframe 文档已变且目标形状已出现，
+  /// 或 reload 模式下重载已完成）。
+  final bool ready;
+
+  /// ready / ready_after_reload / timeout。
+  final String finishReason;
+
+  /// 等待耗时（毫秒）。
+  final int elapsedMs;
+
+  /// 就绪帧路径（如 top/iframe[0]）；未就绪时为 null。
+  final String? framePath;
+
+  /// 就绪帧 URL（去 query）；未就绪时为 null。
+  final String? frameUrl;
+
+  /// 候选帧（main-frame 内 iframe 优先）的等待结束时诊断。
+  final List<FrameDiagnostic> frames;
+}
+
 /// 一次提取的完整诊断。脚本回传部分在抓取时定型；
 /// [rawParsedCount]/[filteredCount]/[emptyKind] 由 Dart 侧解析、
 /// 过滤完成后经 [copyWith] 补齐。
+/// [mainFrameReady]/[mainFrameUrl] 由抓取前的 main-frame 就绪
+/// 等待（第 8 轮）在 Dart 侧经 [copyWith] 补齐。
 class CaptureDiagnostics {
   const CaptureDiagnostics({
     required this.finishReason,
@@ -106,6 +170,8 @@ class CaptureDiagnostics {
     this.rawParsedCount,
     this.filteredCount,
     this.emptyKind,
+    this.mainFrameReady,
+    this.mainFrameUrl,
   });
 
   /// 由提取脚本（portal_scripts.dart）的回传值构造。
@@ -170,10 +236,21 @@ class CaptureDiagnostics {
   /// parsedEmpty 时的细分，其余状态为 null。
   final ParsedEmptyKind? emptyKind;
 
+  /// 抓取前 main-frame 就绪等待的结论（第 8 轮）：true 表示
+  /// 功能页 iframe 已加载出目标内容；false 表示等到超时仍未
+  /// 就绪（抓取照常继续，靠提取与四态裁决）；等待未跑或脚本
+  /// 失败时为 null。
+  final bool? mainFrameReady;
+
+  /// 就绪帧的 URL（去 query）；未就绪/未跑时为 null。
+  final String? mainFrameUrl;
+
   CaptureDiagnostics copyWith({
     int? rawParsedCount,
     int? filteredCount,
     ParsedEmptyKind? emptyKind,
+    bool? mainFrameReady,
+    String? mainFrameUrl,
   }) {
     return CaptureDiagnostics(
       finishReason: finishReason,
@@ -189,6 +266,8 @@ class CaptureDiagnostics {
       rawParsedCount: rawParsedCount ?? this.rawParsedCount,
       filteredCount: filteredCount ?? this.filteredCount,
       emptyKind: emptyKind ?? this.emptyKind,
+      mainFrameReady: mainFrameReady ?? this.mainFrameReady,
+      mainFrameUrl: mainFrameUrl ?? this.mainFrameUrl,
     );
   }
 
@@ -198,7 +277,8 @@ class CaptureDiagnostics {
       'frames=$accessibleFrameCount+$crossOriginFrameCount '
       'hits=$hitContainerCount rows=$rawRowCount '
       'raw=${rawParsedCount ?? '-'} filtered=${filteredCount ?? '-'} '
-      'term=${pageTerm ?? '-'} login=$onLoginPage';
+      'term=${pageTerm ?? '-'} login=$onLoginPage '
+      'mainFrame=${mainFrameReady ?? '-'}';
 }
 
 /// 提取产物：交解析器的 HTML + 诊断。

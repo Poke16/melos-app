@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math';
 
 // ignore: deprecated_member_use
@@ -30,6 +31,7 @@ class PortalWebViewPage extends StatefulWidget {
     this.onFunctionHtml,
     this.onNoticesHtml,
     this.enableStructureExport = false,
+    this.exportTargets = const [],
     this.initialCredentials,
     this.closeOnAuthentication = false,
     this.backgroundSession = false,
@@ -64,6 +66,15 @@ class PortalWebViewPage extends StatefulWidget {
   /// AppBar 显示导出按钮，对当前门户页执行脱敏快照并保存为
   /// 本地 JSON 文件。仅本地调试使用，入口挂在マイページ。
   final bool enableStructureExport;
+
+  /// 导出前要先加载到就绪的目标功能页（第 8 轮）。第 7 轮的
+  /// 导出只拍 WebView 当前页：用户在原生课表页点导出，打开的
+  /// 门户页停在首页，导出的只是 portlet 外壳（真实快照已证实，
+  /// 功能内容在 #main-frame 的 iframe 里、当时还是空白）。
+  /// 本轮改为：点导出后先逐个把 [exportTargets] 导航进
+  /// main-frame 并等内容就绪，再逐个快照保存，导出的才是功能
+  /// 页的真实结构。为空时退回第 7 轮行为（拍当前页）。
+  final List<PortalFunction> exportTargets;
 
   /// 抓取在 WebView 侧失败时上报（target 为 'schedule' / 'notices' /
   /// 'function'，reason 为稳定短代码）。此前每一级失败都只剩页内
@@ -134,6 +145,18 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
   /// 脚本失败/提取为空等），由 _runExtraction 写入、
   /// _captureSchedule 等读取后经 onCaptureFailed 上报。
   String? _lastCaptureFailureReason;
+
+  /// 正在进行中的抓取目标（'schedule' / 'notices' / 'function'，
+  /// 第 8 轮）。抓取开始时置位、产物交付或失败上报后清零；
+  /// 后台会话若在抓取进行中被结束（预认证超时、主帧加载错误、
+  /// headless 启动失败等异常路径），_finishBackgroundSession
+  /// 据此补报 capture_session_ended，保证原生侧状态必有终态，
+  /// 不再永远停在「读取中」。
+  String? _capturePendingTarget;
+
+  /// 最近一次 main-frame 就绪等待的结论（第 8 轮），抓取产物
+  /// 上交前并入诊断（CaptureDiagnostics.mainFrameReady/Url）。
+  MainFrameReadiness? _lastMainFrameReadiness;
   bool _holdsLoginLock = false;
   bool _authenticated = false;
   bool _navigationStarted = false;
@@ -222,7 +245,17 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
       _environmentReady = true;
     });
     if (widget.backgroundSession && !_backgroundSessionFinished) {
-      _headlessWebView = _createHeadlessWebView();
+      try {
+        _headlessWebView = _createHeadlessWebView();
+      } on Object {
+        // 平台没有 WebView 实现时（插件未注册的宿主等）：
+        // HeadlessInAppWebView 构造会抛断言 Error（不是
+        // Exception）。后台会话按不可用收尾，不许把页面拖崩；
+        // 真机 Windows 上插件在位，不走这条。
+        _logDiagnostic('headless WebView unavailable on this platform');
+        await _finishBackgroundSession();
+        return;
+      }
       await _runHeadlessWebView();
     }
   }
@@ -321,6 +354,17 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     if (_backgroundSessionFinished) return;
     _backgroundSessionFinished = true;
     _backgroundSessionTimeout?.cancel();
+    // 抓取进行中会话被异常结束（第 8 轮）：补报失败，让原生侧
+    // 状态落到终态。正常完成路径在交付产物/上报失败时已清零
+    // _capturePendingTarget，不会走到这里重复上报。
+    final pendingTarget = _capturePendingTarget;
+    if (pendingTarget != null) {
+      _capturePendingTarget = null;
+      _logDiagnostic(
+        'background session ended mid-capture target=$pendingTarget',
+      );
+      widget.onCaptureFailed?.call(pendingTarget, 'capture_session_ended');
+    }
     final webView = _headlessWebView;
     _headlessWebView = null;
     if (webView != null) await webView.dispose();
@@ -731,6 +775,7 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     final isNoticesCapture = _isNoticesFunction && widget.onNoticesHtml != null;
     if (isScheduleCapture || isNoticesCapture) {
       _lastCaptureFailureReason = null;
+      _capturePendingTarget = isScheduleCapture ? 'schedule' : 'notices';
       final captured = isScheduleCapture
           ? await _captureSchedule()
           : await _captureNotices();
@@ -753,6 +798,12 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
             ),
           );
         }
+        // 后台抓取失败即结束会话（第 8 轮）：失败已上报、状态
+        // 已落终态，会话留着只会占住覆盖层条目。可见页维持
+        // 第 6 轮行为（留在页内让用户看消息/手动重试）。
+        if (widget.backgroundSession) {
+          await _finishBackgroundSession();
+        }
       }
       return;
     }
@@ -760,12 +811,16 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
         function.isReadOnly &&
         widget.onFunctionHtml != null) {
       _lastCaptureFailureReason = null;
+      _capturePendingTarget = 'function';
       final captured = await _captureFunctionContent();
       if (!captured) {
         _reportCaptureFailure(
           'function',
           _lastCaptureFailureReason ?? 'capture_failed',
         );
+        if (widget.backgroundSession) {
+          await _finishBackgroundSession();
+        }
       }
       return;
     }
@@ -782,6 +837,9 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
   }
 
   void _reportCaptureFailure(String target, String reason) {
+    // 失败已上报 = 抓取落终态，清掉进行中标记，避免后台会话
+    // 结束时重复补报（第 8 轮）。
+    if (_capturePendingTarget == target) _capturePendingTarget = null;
     _logDiagnostic('capture failed target=$target reason=$reason',
         url: _currentUrl);
     widget.onCaptureFailed?.call(target, reason);
@@ -800,35 +858,132 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     }
   }
 
+  /// 抓取完成后的收尾（第 8 轮）：后台抓取结束后台会话，
+  /// 可见页维持产物交付后自关。抓取自本轮起与可见浏览隔离
+  /// （读取按钮走后台会话，见 main 侧 _startScheduleRead），
+  /// 用户切换原生页、打开或关闭可见门户页都碰不到抓取——
+  /// 第 7 轮抓取寄生在可见页路由上、页面一关就被落成
+  /// interrupted 的路径已不存在。
+  Future<void> _closeCapturePage() async {
+    if (widget.backgroundSession) {
+      await _finishBackgroundSession();
+    } else if (mounted) {
+      Navigator.of(context).pop();
+    }
+  }
+
+  /// 等待 main-frame 的 iframe 加载出目标内容（第 8 轮）。
+  ///
+  /// 真实快照的决定性事实：功能页不在顶层文档里，而是门户 JS
+  /// 把内容异步加载进 `#main-frame` portlet 内的 iframe；深链
+  /// 点击只是触发加载，点完不等于内容已到。本方法用等待脚本
+  /// 确认双条件（iframe 文档已变且目标形状已在该文档内出现；
+  /// reload 模式为学期切换后的重载完成判定）。就绪与否不作
+  /// 门闸：超时/脚本失败返回 null 或 ready=false 后抓取照常
+  /// 继续提取，断点由四态判定与诊断里的 mainFrameReady 字段
+  /// 裁决（第 6、7 轮拆门闸的口径不变）。
+  Future<MainFrameReadiness?> _waitForMainFrameContent({
+    required String target,
+    required String mode,
+  }) async {
+    final controller = _controller;
+    if (controller == null) return null;
+    try {
+      final result = await controller
+          .callAsyncJavaScript(
+            functionBody: portalMainFrameWaitFunctionBody,
+            arguments: {
+              'target': target,
+              'timeoutMs': 12000,
+              'quietMs': 150,
+              'mode': mode,
+            },
+          )
+          .timeout(const Duration(seconds: 17));
+      final value = result?.value;
+      if (result?.error != null || value is! Map) {
+        _logDiagnostic(
+          'main-frame wait failed target=$target mode=$mode',
+          url: _currentUrl,
+        );
+        return null;
+      }
+      final readiness = MainFrameReadiness.fromScriptResult(value);
+      _logDiagnostic(
+        'main-frame wait target=$target mode=$mode '
+        'ready=${readiness.ready} reason=${readiness.finishReason} '
+        'elapsed=${readiness.elapsedMs}ms '
+        'frame=${readiness.framePath ?? '-'}',
+        url: _currentUrl,
+      );
+      return readiness;
+    } on Exception {
+      _logDiagnostic(
+        'main-frame wait exception target=$target mode=$mode',
+        url: _currentUrl,
+      );
+      return null;
+    }
+  }
+
+  /// 把最近一次就绪等待的结论并入提取诊断后上交。
+  CaptureExtraction _withMainFrameReadiness(CaptureExtraction extraction) {
+    final readiness = _lastMainFrameReadiness;
+    if (readiness == null) return extraction;
+    return CaptureExtraction(
+      html: extraction.html,
+      diagnostics: extraction.diagnostics.copyWith(
+        mainFrameReady: readiness.ready,
+        mainFrameUrl: readiness.frameUrl,
+      ),
+    );
+  }
+
   /// 抓到提取产物并交给上层回调返回 true；失败返回 false 且
   /// _lastCaptureFailureReason 已写入原因（由调用方上报）。
   /// 注意抓到产物不等于成功：四态判定与解析成败由上层回调判定。
   Future<bool> _captureSchedule() async {
     final term = academicTermForDate(DateTime.now());
+    // 先等功能页真正加载进 main-frame 的 iframe 再动学期与
+    // 提取（第 8 轮）：学期控件与课表都在 iframe 文档里，
+    // iframe 还是空白时先跑只会扑空。
+    _lastMainFrameReadiness = await _waitForMainFrameContent(
+      target: 'schedule',
+      mode: 'load',
+    );
     final didSwitch = await _selectCurrentTerm(term);
     if (didSwitch == null) {
       // controller 已消失（页面被销毁）才进这里，属真失败。
       _lastCaptureFailureReason = 'page_not_ready';
       return false;
     }
-    // 学期刚切换过时，提取脚本先等第一次 DOM 变更再判命中，
-    // 防抓到切换前的旧学期表（第 7 轮；旧探针的 requireRefresh
-    // 语义并入提取脚本的 waitMutationFirst）。
-    final extraction = await _runExtraction(
-      target: 'schedule',
-      waitMutationFirst: didSwitch,
-    );
+    if (didSwitch) {
+      // 学期切换后等 iframe 重载完成再判命中（第 8 轮 reload
+      // 模式，取代第 7 轮提取脚本 waitMutationFirst 的旧口径：
+      // 就绪判定统一收口到 main-frame 等待）。
+      _lastMainFrameReadiness = await _waitForMainFrameContent(
+        target: 'schedule',
+        mode: 'reload',
+      );
+    }
+    final extraction = await _runExtraction(target: 'schedule');
     if (extraction == null) return false;
-    widget.onScheduleHtml?.call(extraction, term);
-    if (mounted) Navigator.of(context).pop();
+    widget.onScheduleHtml?.call(_withMainFrameReadiness(extraction), term);
+    _capturePendingTarget = null;
+    await _closeCapturePage();
     return true;
   }
 
   Future<bool> _captureNotices() async {
+    _lastMainFrameReadiness = await _waitForMainFrameContent(
+      target: 'notices',
+      mode: 'load',
+    );
     final extraction = await _runExtraction(target: 'notices');
     if (extraction == null) return false;
-    await widget.onNoticesHtml?.call(extraction);
-    if (mounted) Navigator.of(context).pop();
+    await widget.onNoticesHtml?.call(_withMainFrameReadiness(extraction));
+    _capturePendingTarget = null;
+    await _closeCapturePage();
     return true;
   }
 
@@ -836,7 +991,8 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     final extraction = await _runExtraction(target: 'function');
     if (extraction == null) return false;
     await widget.onFunctionHtml?.call(extraction.html);
-    if (mounted) Navigator.of(context).pop();
+    _capturePendingTarget = null;
+    await _closeCapturePage();
     return true;
   }
 
@@ -857,15 +1013,20 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
       return null;
     }
     try {
-      final result = await controller.callAsyncJavaScript(
-        functionBody: portalExtractionFunctionBody,
-        arguments: {
-          'target': target,
-          'timeoutMs': 5000,
-          'quietMs': 150,
-          'waitMutationFirst': waitMutationFirst,
-        },
-      );
+      final result = await controller
+          .callAsyncJavaScript(
+            functionBody: portalExtractionFunctionBody,
+            arguments: {
+              'target': target,
+              'timeoutMs': 5000,
+              'quietMs': 150,
+              'waitMutationFirst': waitMutationFirst,
+            },
+          )
+          // 脚本自身 5 秒封顶；Dart 侧再加 12 秒兜底（第 8 轮）：
+          // 页面导航把脚本上下文销毁时 Future 可能永不完成，
+          // 此前这里没有超时，抓取能无限期挂在「读取中」。
+          .timeout(const Duration(seconds: 12));
       final value = result?.value;
       if (result?.error != null || value is! Map) {
         _lastCaptureFailureReason = 'capture_script_failed';
@@ -890,9 +1051,37 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     }
   }
 
-  /// 「ページ構造を書き出す」：对当前门户页执行脱敏快照脚本，
-  /// 保存为本地 JSON 文件并把路径告知用户（同时可整段复制）。
-  /// 仅调试模式（enableStructureExport）下可达。
+  /// 对当前 WebView 执行脱敏快照脚本并定型（第 8 轮抽出）。
+  Future<DomSnapshot> _snapshotCurrentPage() async {
+    final controller = _controller;
+    if (controller == null) {
+      throw StateError('Portal WebView is not ready.');
+    }
+    final result = await controller.callAsyncJavaScript(
+      functionBody: portalSnapshotFunctionBody,
+    );
+    return DomSnapshot.fromScriptResult(result?.value);
+  }
+
+  /// 功能页 → 就绪等待/提取的目标名（导出与抓取同口径）。
+  /// 只有这两个功能页有原生抓取与结构核对需求，其余返回 null
+  /// （导出时只导航不等待）。
+  String? _captureTargetForFunction(PortalFunction function) {
+    if (function.name == '履修登録状況照会') return 'schedule';
+    if (function.name == '新着掲示') return 'notices';
+    return null;
+  }
+
+  /// 「ページ構造を書き出す」：保存脱敏快照为本地 JSON 并把
+  /// 路径告知用户（同时可整段复制）。仅调试模式
+  /// （enableStructureExport）下可达。
+  ///
+  /// 第 8 轮改法：exportTargets 非空时，先逐个把目标功能页按
+  /// 抓取同路导航进 main-frame 并等内容就绪，再逐个快照保存
+  /// （文件名带目标后缀）。第 7 轮只拍当前页，用户从原生页进来
+  /// 时门户页停在首页，导出的只有 portlet 外壳加一个空白
+  /// iframe——2026-12-16 真机就是这样导错了一次。就绪等不到
+  /// 也照常快照：空白 iframe 本身就是诊断证据，不静默丢弃。
   Future<void> _exportPageStructure() async {
     final controller = _controller;
     if (controller == null) {
@@ -900,29 +1089,64 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
       return;
     }
     try {
-      final result = await controller.callAsyncJavaScript(
-        functionBody: portalSnapshotFunctionBody,
-      );
-      final snapshot = DomSnapshot.fromScriptResult(result?.value);
-      final file = await const DomSnapshotExporter().save(snapshot);
-      _logDiagnostic(
-        'structure snapshot saved frames=${snapshot.frameCount}',
-        url: _currentUrl,
-      );
+      const exporter = DomSnapshotExporter();
+      final saved = <({String label, File file, DomSnapshot snapshot})>[];
+      if (widget.exportTargets.isEmpty) {
+        final snapshot = await _snapshotCurrentPage();
+        final file = await exporter.save(snapshot);
+        saved.add((label: '', file: file, snapshot: snapshot));
+      } else {
+        for (final function in widget.exportTargets) {
+          try {
+            await PortalDeepLinker().open(function, this);
+          } on Exception {
+            // 导航失败不中止导出：就绪等待与快照会把当时的
+            // 页面状态原样记录下来。
+            _logDiagnostic(
+              'export navigation failed function=${function.name}',
+              url: _currentUrl,
+            );
+          }
+          final target = _captureTargetForFunction(function);
+          if (target != null) {
+            await _waitForMainFrameContent(target: target, mode: 'load');
+          }
+          final snapshot = await _snapshotCurrentPage();
+          final file = await exporter.save(
+            snapshot,
+            label: target ?? 'page',
+          );
+          saved.add((label: function.name, file: file, snapshot: snapshot));
+          _logDiagnostic(
+            'structure snapshot saved function=${function.name} '
+            'frames=${snapshot.frameCount}',
+            url: _currentUrl,
+          );
+        }
+      }
       if (!mounted) return;
+      final summary = saved
+          .map(
+            (entry) =>
+                '${entry.label.isEmpty ? '' : '${entry.label}\n'}'
+                '保存しました\n${entry.file.path}\n'
+                'フレーム数：${entry.snapshot.frameCount}',
+          )
+          .join('\n\n');
       await showDialog<void>(
         context: context,
         builder: (dialogContext) => AlertDialog(
           title: const Text('ページ構造を書き出す'),
-          content: Text(
-            '保存しました\n${file.path}\n'
-            'フレーム数：${snapshot.frameCount}',
-          ),
+          content: Text(summary),
           actions: [
             TextButton(
               onPressed: () {
                 Clipboard.setData(
-                  ClipboardData(text: snapshot.toExportJsonString()),
+                  ClipboardData(
+                    text: saved
+                        .map((entry) => entry.snapshot.toExportJsonString())
+                        .join('\n'),
+                  ),
                 );
                 Navigator.of(dialogContext).pop();
                 _showMessage('ページ構造をコピーしました');
@@ -948,7 +1172,9 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
       _showMessage(widget.loadFailedMessage);
       return null;
     }
-    final result = await controller.callAsyncJavaScript(
+    final CallAsyncJavaScriptResult? result;
+    try {
+      result = await controller.callAsyncJavaScript(
       functionBody: r'''
         const normalize = (value) =>
           String(value || '').replace(/\s+/g, '').replace(/　/g, '');
@@ -1047,7 +1273,16 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
         return {ok: true, clicked: true};
       ''',
       arguments: {'target': term == AcademicTerm.first ? 'first' : 'second'},
-    );
+      // Dart 侧 10 秒兜底（第 8 轮）：页面导航销毁脚本上下文时
+      // Future 可能永不完成，按脚本失败处理（下方口径不变）。
+      ).timeout(const Duration(seconds: 10));
+    } on Exception {
+      _logDiagnostic(
+        'term selection script exception; capturing visible table',
+        url: _currentUrl,
+      );
+      return false;
+    }
     // 学期切换失败不再中止抓取（第 6 轮）：履修登録状況照会页默认
     // 显示当前学期，控件找不到/脚本出错时屏上多半已是目标学期，
     // 旧实现直接 return null 让整条抓取静默作废。改为记录日志后

@@ -17,6 +17,18 @@
 /// 白名单、文本按字符类型替换但保留结构性关键词），回传可直接
 /// 落盘的帧结构 JSON，供日后把真实页面结构做成测试夹具。
 ///
+/// * [portalMainFrameWaitFunctionBody]：main-frame 就绪等待
+/// （第 8 轮）。2026-12-16 真机导出的真实快照证明：门户首页只是
+/// portlet 外壳，功能页不在顶层文档里——功能内容由门户 JS 异步
+/// 加载进 `#main-frame` portlet 内部的 iframe，导出那一刻该
+/// iframe 还是空白（url 为 nullblank、body 全空）。抓取若在
+/// iframe 内容到达前执行、或只读顶层文档，必然抓到空壳。本脚本
+/// 在页内等到双条件同时成立才返回：目标 iframe 的文档 URL 已变
+/// （不再是空白页）且目标形状的表/容器已出现在该 iframe 文档
+/// 内；学期切换后的重载等待用 reload 模式（文档被替换、或变更
+/// 出现并静默下来后判命中）。超时兜底回 ready=false 与帧级诊断，
+/// 由 Dart 侧决定继续提取还是记失败。
+///
 /// 目标表形状与既有解析器/旧探针完全同口径（课表：同一行内
 /// 月火水木金土 齐全＋时限表头行；通知：首行日期・标题表头，或
 /// 数据行「日期＋标题」形），不发明新选择器。文本读取统一走
@@ -458,4 +470,219 @@ tableCount: frame.doc
 html: frame.doc? sanitizeDocument(frame.doc).outerHTML: '',
 })),
 };
+''';
+
+/// main-frame 就绪等待脚本（第 8 轮）。参数：target
+/// （'schedule' | 'notices'）、timeoutMs、quietMs、mode
+/// （'load' | 'reload'）。
+///
+/// 候选帧：顶层文档里 `#main-frame` portlet 内的 iframe 优先；
+/// 没有时退回顶层文档的全部 iframe（快照里 main-frame 的 iframe
+/// 是顶层文档的直接 iframe，这与快照的帧路径口径一致）。
+/// load 模式的就绪条件（双条件，缺一不可）：某候选帧的文档相对
+/// 等待开始时已被替换或 URL 已变、URL 不是空白页、且目标形状
+/// 在该帧文档内命中。reload 模式（学期切换后）：目标命中且文档
+/// 被替换，或文档内变更出现并静默 quietMs。
+/// 回传：ready、finishReason（ready / ready_after_reload /
+/// timeout）、elapsedMs、就绪帧的 framePath/frameUrl、每帧诊断
+/// （path/url/crossOrigin/htmlBytes/tableCount/hitCount）。
+const portalMainFrameWaitFunctionBody = r'''
+const TARGET = typeof target === 'string'? target: 'schedule';
+const TIMEOUT_MS = typeof timeoutMs === 'number'? timeoutMs: 12000;
+const QUIET_MS = typeof quietMs === 'number'? quietMs: 150;
+const MODE = typeof mode === 'string'? mode: 'load';
+const startedAt = Date.now();
+const normalize = (value) =>
+String(value || '').replace(/\s+/g, '').replace(/　/g, '');
+const textOf = (element) =>
+element.innerText!== undefined && element.innerText!== null
+? element.innerText
+: (element.textContent || '');
+const stripQuery = (raw) => {
+if (!raw) return '';
+try {
+const parsed = new URL(raw, location.href);
+return parsed.origin + parsed.pathname;
+} catch (error) {
+return String(raw).split('?')[0].split('#')[0];
+}
+};
+const isBlankUrl = (url) =>
+!url || url === 'about:blank' || url.endsWith('/nullblank') ||
+url === 'nullblank';
+const isScheduleTable = (table) => {
+const rows = Array.from(table.rows);
+const hasWeekdays = rows.some((row) => {
+const labels = Array.from(row.cells).map((cell) =>
+normalize(textOf(cell))
+);
+return ['月', '火', '水', '木', '金', '土'].every((day) =>
+labels.some((label) => label.startsWith(day))
+);
+});
+const hasPeriods = rows.some((row) =>
+Array.from(row.querySelectorAll('th')).some((cell) =>
+/^第?[1-5]時?限/.test(normalize(textOf(cell)))
+)
+);
+return hasWeekdays && hasPeriods;
+};
+const isNoticeTable = (table) => {
+const row = table.rows[0];
+if (!row) return false;
+const headers = Array.from(row.cells).map((cell) =>
+normalize(textOf(cell))
+);
+const hasDate = headers.some((header) =>
+['日付', '掲載日', '公開日', '掲示日', '投稿日'].some((label) =>
+header.includes(label)
+)
+);
+const hasTitle = headers.some((header) =>
+['タイトル', '件名', '表題', '標題'].some((label) =>
+header.includes(label)
+)
+);
+const hasDateTitleRow = Array.from(table.rows).slice(1).some(
+(dataRow) =>
+dataRow.cells.length >= 2 &&
+/^\d{4}[/-]\d{1,2}[/-]\d{1,2}/.test(
+normalize(textOf(dataRow.cells[0]))
+) &&
+normalize(textOf(dataRow.cells[1])).length > 0
+);
+return (hasDate && hasTitle) || hasDateTitleRow;
+};
+const hitsIn = (doc) => {
+const tables = Array.from(doc.querySelectorAll('table'));
+return TARGET === 'notices'
+? tables.filter(isNoticeTable)
+: tables.filter(isScheduleTable);
+};
+const candidateFrames = () => {
+const all = Array.from(document.querySelectorAll('iframe,frame'));
+const mainFrame = document.querySelector('#main-frame');
+const inside = mainFrame
+? all.filter((element) => mainFrame.contains(element))
+: [];
+const chosen = inside.length > 0? inside: all;
+return chosen.map((element) => {
+const index = all.indexOf(element);
+let doc = null;
+try {
+doc = element.contentDocument;
+} catch (error) {
+doc = null;
+}
+return {
+element,
+path: 'top/' + element.tagName.toLowerCase() + '[' + index + ']',
+doc,
+url: doc? stripQuery(doc.location? doc.location.href: '')
+: stripQuery(element.getAttribute('src') || ''),
+};
+});
+};
+return await new Promise((resolve) => {
+let settled = false;
+let mutationSeen = false;
+let lastMutationAt = 0;
+const observers = [];
+const startState = new Map();
+const recordStart = () => {
+for (const frame of candidateFrames()) {
+if (!startState.has(frame.path)) {
+startState.set(frame.path, {
+doc: frame.doc,
+url: frame.url,
+hitCount: frame.doc? hitsIn(frame.doc).length: 0,
+});
+}
+}
+};
+recordStart();
+const observeDoc = (doc) => {
+if (!doc || !doc.documentElement) return;
+try {
+const observer = new MutationObserver(() => {
+mutationSeen = true;
+lastMutationAt = Date.now();
+});
+observer.observe(doc.documentElement, {
+childList: true,
+subtree: true,
+characterData: true,
+});
+observers.push(observer);
+} catch (error) {
+// 观察失败不阻塞等待，靠轮询兜底。
+}
+};
+observeDoc(document);
+for (const frame of candidateFrames()) {
+if (frame.doc) observeDoc(frame.doc);
+}
+const finish = (ready, reason, readyFrame) => {
+if (settled) return;
+settled = true;
+observers.forEach((observer) => observer.disconnect());
+const frames = candidateFrames().map((frame) => ({
+path: frame.path,
+url: frame.url,
+crossOrigin: !frame.doc,
+htmlBytes:
+frame.doc && frame.doc.documentElement
+? frame.doc.documentElement.outerHTML.length
+: 0,
+tableCount: frame.doc
+? frame.doc.querySelectorAll('table').length
+: 0,
+hitCount: frame.doc? hitsIn(frame.doc).length: 0,
+}));
+resolve({
+ready,
+finishReason: reason,
+elapsedMs: Date.now() - startedAt,
+framePath: readyFrame? readyFrame.path: null,
+frameUrl: readyFrame? readyFrame.url: null,
+frames,
+});
+};
+const tick = () => {
+if (settled) return;
+recordStart();
+const elapsed = Date.now() - startedAt;
+for (const frame of candidateFrames()) {
+if (!frame.doc) continue;
+const start = startState.get(frame.path) ||
+{doc: null, url: '', hitCount: 0};
+const changed =
+frame.doc !== start.doc || frame.url !== start.url;
+const hits = hitsIn(frame.doc).length;
+if (hits === 0) continue;
+if (MODE === 'reload') {
+const settledAfterMutation =
+mutationSeen && Date.now() - lastMutationAt >= QUIET_MS;
+if (changed || settledAfterMutation) {
+finish(true, 'ready_after_reload', frame);
+return;
+}
+} else if (
+!isBlankUrl(frame.url) && (changed || start.hitCount > 0)
+) {
+// changed：等待期间 iframe 被换成新文档/新 URL（功能页刚
+// 加载进来）；start.hitCount > 0：等待开始时内容就已就绪
+// （深链点击在等待启动前就完成了加载），稳态接受。
+finish(true, 'ready', frame);
+return;
+}
+}
+if (elapsed >= TIMEOUT_MS) {
+finish(false, 'timeout', null);
+return;
+}
+setTimeout(tick, 100);
+};
+tick();
+});
 ''';

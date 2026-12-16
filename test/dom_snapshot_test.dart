@@ -81,5 +81,32 @@ void main() {
       expect(decoded['format'], 'melos-dom-snapshot-1');
       expect(decoded['frameCount'], 2);
     });
+
+    test('第 8 轮：带 label 保存，同秒多目标不互相覆盖', () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'melos_snapshot_test',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final exporter = DomSnapshotExporter(
+        directoryProvider: () async => directory,
+      );
+      final snapshot = DomSnapshot.fromScriptResult(scriptResult);
+      final now = DateTime(2026, 12, 16, 10, 30);
+      final noticesFile = await exporter.save(
+        snapshot,
+        now: now,
+        label: 'notices',
+      );
+      final scheduleFile = await exporter.save(
+        snapshot,
+        now: now,
+        label: 'schedule',
+      );
+      expect(noticesFile.path, endsWith('-notices.json'));
+      expect(scheduleFile.path, endsWith('-schedule.json'));
+      expect(noticesFile.path, isNot(scheduleFile.path));
+      expect(await noticesFile.exists(), isTrue);
+      expect(await scheduleFile.exists(), isTrue);
+    });
   });
 }
