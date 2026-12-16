@@ -47,10 +47,12 @@ Future<WebViewEnvironment?>? _sharedEnvironmentFuture;
 /// lifetime is the WebView2 browser process, not the profile. Round 4
 /// shipped this shared environment alone and the user still hit the
 /// login wall on every feature page (real device, 1.4.5), because
-/// every melos WebView is transient and the browser process exited in
-/// the gaps between pages. [PortalSessionKeeper] closes those gaps by
-/// keeping one WebView alive for the app's lifetime; see
-/// portal_session_keeper.dart.
+/// every melos WebView was transient and the browser process exited in
+/// the gaps between pages. Round 5 added a headless keeper WebView;
+/// round 10 replaced both with a single resident (non-headless)
+/// PortalWebViewPage hosted at the app root for the process lifetime
+/// — the instance never being destroyed is what keeps the browser
+/// process, and with it the session, alive.
 ///
 /// Only Windows needs (and supports) an explicit environment; on other
 /// platforms this resolves to null and WebViews keep their platform

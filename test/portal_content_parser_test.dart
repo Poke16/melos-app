@@ -22,126 +22,65 @@ void main() {
     ]);
   });
 
-  test(
-    'parses the fictional portal notice table by its date and title columns',
-    () {
-      const fictionalNotices = '''
+  // 第 10 轮：门户是表格布局，portlet 的内联 <script> 写在
+  // 布局单元格里。解析前不剔除不可见元素时，Element.text
+  // 会把脚本源码当正文——真机「出欠状況参照」整屏铺满
+  // JavaScript 源码就是这条路径。剔除后单元格只剩真实文本。
+  test('strips inline scripts from layout table cells', () {
+    const pageWithScript = '''
+      <h1>架空の出欠状況</h1>
       <table>
-        <thead>
-          <tr><th>掲示日</th><th>タイトル</th><th>返信/未読</th><th>種類</th>
-            <th>連絡先</th><th>氏名</th><th>掲示期間</th></tr>
-        </thead>
         <tbody>
-          <tr><td>2026/04/01 09:00:00</td><td>架空のお知らせ</td><td>0/0</td>
-            <td>架空区分</td><td>架空窓口</td><td>架空担当者</td><td>架空期間</td></tr>
+          <tr>
+            <td>架空科目</td>
+            <td><script type="text/javascript">
+              function doPage(formName, eventName) {
+                document.getElementById(formName).submit();
+              }
+            </script>出席</td>
+          </tr>
         </tbody>
       </table>
     ''';
 
-      final notices = const PortalNoticeParser().parse(fictionalNotices);
+    final content = const PortalContentParser().parse(pageWithScript);
 
-      expect(notices, hasLength(1));
-      expect(notices.single.title, '架空のお知らせ');
-      expect(notices.single.date, '2026/04/01 09:00:00');
-      expect(notices.single.summary, contains('0/0'));
-      expect(notices.single.summary, isNot(contains('架空担当者')));
-    },
-  );
-
-  test(
-    'rejects unsupported or incomplete pages without returning stale data',
-    () {
-      expect(
-        () => const PortalNoticeParser().parse('<div>架空のお知らせ</div>'),
-        throwsA(isA<PortalContentParseException>()),
-      );
-      expect(
-        () => const PortalNoticeParser().parse('''
-        <table><tr><th>掲示日</th><th>タイトル</th></tr>
-          <tr><td>日付不明</td><td>架空のお知らせ</td></tr></table>
-      '''),
-        throwsA(isA<PortalContentParseException>()),
-      );
-    },
-  );
-
-  test('recognizes a supported notice table with no entries as empty', () {
-    expect(
-      const PortalNoticeParser().parse('''
-        <table><tr><th>掲示日</th><th>タイトル</th></tr></table>
-      '''),
-      isEmpty,
-    );
+    expect(content.tables.single.rows, [
+      ['架空科目', '出席'],
+    ]);
+    final allText = [
+      ...content.headings,
+      ...content.paragraphs,
+      for (final table in content.tables) ...[
+        ...table.headers,
+        for (final row in table.rows) ...row,
+      ],
+    ].join(' ');
+    expect(allText, isNot(contains('doPage')));
+    expect(allText, isNot(contains('function')));
+    expect(allText, isNot(contains('submit')));
   });
 
-  test(
-    'prefers the explicit notice table over an earlier heuristic match',
-    () {
-      // 主文書（連結 HTML の前半）にある「日付＋タイトル」形の別表が
-      // 先に来ても、見出し明示の通知表（iframe 側）を取り違えない。
-      const concatenated = '''
-      <table>
-        <tr><td>2026/04/02</td><td>架空の別ポータル情報</td></tr>
-        <tr><td>2026/04/03</td><td>架空の別ポータル情報2</td></tr>
-      </table>
-      <table>
-        <thead><tr><th>掲示日</th><th>タイトル</th></tr></thead>
-        <tbody><tr><td>2026/04/01</td><td>架空の本物のお知らせ</td></tr></tbody>
-      </table>
+  test('strips style and noscript content as well', () {
+    const page = '''
+      <style>.portlet { color: red; }</style>
+      <h1>架空ページ</h1>
+      <p>本文です。</p>
+      <noscript>JavaScriptを有効にしてください</noscript>
+      <table><tbody><tr><td>架空データ</td></tr></tbody></table>
     ''';
 
-      final notices = const PortalNoticeParser().parse(concatenated);
+    final content = const PortalContentParser().parse(page);
 
-      expect(notices, hasLength(1));
-      expect(notices.single.title, '架空の本物のお知らせ');
-    },
-  );
-
-  test('falls through to a later valid table when the first candidate breaks', () {
-    const concatenated = '''
-      <table>
-        <thead><tr><th>掲示日</th><th>タイトル</th></tr></thead>
-        <tbody><tr><td>日付不明</td><td>架空の壊れた表</td></tr></tbody>
-      </table>
-      <table>
-        <thead><tr><th>掲示日</th><th>タイトル</th></tr></thead>
-        <tbody><tr><td>2026/04/01</td><td>架空の正常なお知らせ</td></tr></tbody>
-      </table>
-    ''';
-
-    final notices = const PortalNoticeParser().parse(concatenated);
-
-    expect(notices, hasLength(1));
-    expect(notices.single.title, '架空の正常なお知らせ');
-  });
-
-  test('includes the first row of a headerless notice table as data', () {
-    const headerless = '''
-      <table>
-        <tr><td>2026/04/01</td><td>架空の一件目のお知らせ</td></tr>
-        <tr><td>2026/04/02</td><td>架空の二件目のお知らせ</td></tr>
-      </table>
-    ''';
-
-    final notices = const PortalNoticeParser().parse(headerless);
-
-    expect(notices, hasLength(2));
-    expect(notices.first.title, '架空の一件目のお知らせ');
-    expect(notices.last.title, '架空の二件目のお知らせ');
-  });
-
-  test('still skips a non-data first row in a headerless table', () {
-    const headerlessWithCaptionRow = '''
-      <table>
-        <tr><td>お知らせ</td><td>一覧</td></tr>
-        <tr><td>2026/04/01</td><td>架空のお知らせ</td></tr>
-      </table>
-    ''';
-
-    final notices = const PortalNoticeParser().parse(headerlessWithCaptionRow);
-
-    expect(notices, hasLength(1));
-    expect(notices.single.title, '架空のお知らせ');
+    expect(content.paragraphs, ['本文です。']);
+    final allText = [
+      ...content.headings,
+      ...content.paragraphs,
+      for (final table in content.tables)
+        for (final row in table.rows) ...row,
+    ].join(' ');
+    expect(allText, isNot(contains('color')));
+    expect(allText, isNot(contains('JavaScriptを有効にしてください')));
   });
 
   test('does not treat a page heading alone as parsed content', () {

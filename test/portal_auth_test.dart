@@ -64,6 +64,42 @@ void main() {
     );
   });
 
+  // 第 10 轮：会话指标优先于登录表单。门户壳页在已登录状态
+  // 下也会同时渲染登录 portlet 的表单（userName+password 的
+  // form 与「残り約N分」「ログアウト」同页共存），旧顺序把
+  // 登录表单放第一位 → 每个新页面都被判 login 并重跑凭据
+  // 提交（真机「每页重登」）。已有会话指标时必须判已登录。
+  test('session indicators win over a co-present login form', () {
+    expect(
+      portalPageStateFromIndicators(
+        hasLoginForm: true,
+        isAuthenticating: false,
+        hasActiveSession: true,
+        isMainPage: true,
+      ),
+      PortalPageState.authenticated,
+    );
+    expect(
+      portalPageStateFromIndicators(
+        hasLoginForm: true,
+        isAuthenticating: false,
+        hasActiveSession: true,
+        isMainPage: false,
+      ),
+      PortalPageState.authenticated,
+    );
+    // 没有会话指标的真登录页仍判 login（自动登录照常跑）。
+    expect(
+      portalPageStateFromIndicators(
+        hasLoginForm: true,
+        isAuthenticating: false,
+        hasActiveSession: false,
+        isMainPage: false,
+      ),
+      PortalPageState.login,
+    );
+  });
+
   test('normalizes whitespace when matching active-session indicators', () {
     expect(
       portalPageStateFromHtml('<header>残 り 約 12 分</header>'),

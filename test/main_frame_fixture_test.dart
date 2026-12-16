@@ -5,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:melos_app/models/capture_diagnostics.dart';
 import 'package:melos_app/models/course_schedule_parser.dart';
 import 'package:melos_app/models/dom_snapshot.dart';
-import 'package:melos_app/models/portal_content_parser.dart';
 import 'package:melos_app/models/week_grid.dart';
 
 /// 第 8 轮：main-frame 两阶段夹具回归 + 就绪等待结果定型。
@@ -33,13 +32,6 @@ void main() {
       expect(snapshot.frames[1].url, 'nullblank');
       expect(snapshot.frames[1].tableCount, 0);
       expect(snapshot.frames[0].tableCount, 4);
-    });
-
-    test('通知解析器对外壳必然失败（不产出假数据）', () {
-      expect(
-        () => const PortalNoticeParser().parse(snapshot.combinedHtml),
-        throwsA(isA<PortalContentParseException>()),
-      );
     });
 
     test('课表解析器对外壳必然失败（不产出假数据）', () {

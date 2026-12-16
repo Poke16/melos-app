@@ -2,6 +2,7 @@ import 'package:html/dom.dart';
 import 'package:html/parser.dart' as html_parser;
 
 import 'html_table_grid.dart';
+import 'portal_content_parser.dart';
 import 'week_grid.dart';
 
 class ScheduleParseException implements Exception {
@@ -49,6 +50,9 @@ class CourseScheduleParser {
 
   ParsedCourseSchedule parseSchedule(String html, {AcademicTerm? term}) {
     final document = html_parser.parse(html);
+    // 解析前に不可視要素を除去（第 10 轮，与 PortalContentParser
+    // 同口径）：布局单元格里的内联脚本不能进科目文本。
+    stripNonContentElements(document);
     final table = document.querySelectorAll('table').where(_isScheduleTable);
     if (table.isEmpty) {
       throw const ScheduleParseException('No supported schedule table found.');

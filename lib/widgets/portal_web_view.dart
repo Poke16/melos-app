@@ -1,10 +1,8 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:math';
 
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../models/capture_diagnostics.dart';
@@ -18,78 +16,207 @@ import '../services/portal_navigation.dart';
 import '../services/portal_scripts.dart';
 import '../services/portal_web_view_environment.dart';
 
+/// 「ページ構造を書き出す」一次导出的单个目标结果（第 10 轮）。
+///
+/// 导出不再在门户页内弹窗：宿主页把结果交回 main，由 main 在
+/// 原生页面上展示保存路径（一步直达，见修复清单第 7 项）。
+class PortalStructureExportResult {
+  const PortalStructureExportResult({
+    required this.label,
+    required this.filePath,
+    required this.frameCount,
+    required this.json,
+  });
+
+  /// 目标功能名（当前页导出时为空）。
+  final String label;
+  final String filePath;
+  final int frameCount;
+  final String json;
+}
+
+/// 一次门户会话请求（第 10 轮单实例化）。
+///
+/// 全 app 只有一个常驻 [PortalWebViewPage]（宿主页）；过去每
+/// 打开一个功能页、每跑一次后台抓取就新建一个页面 + WebView
+/// 的做法改为：调用方构造一个请求交给 [PortalSessionController]
+/// 串行执行，宿主页在唯一实例上完成它。[finished] 在请求收尾
+/// （产物已交付、或失败已报告、或用户关页停靠）时完成。
+class PortalSessionRequest {
+  PortalSessionRequest({
+    this.title = '',
+    this.function,
+    this.initialCredentials,
+    this.closeOnAuthentication = false,
+    this.background = false,
+    this.structureExport = false,
+    this.exportTargets = const [],
+    this.taskToken,
+    this.onScheduleHtml,
+    this.onFunctionHtml,
+    this.onCaptureFailed,
+    this.onExported,
+  });
+
+  /// 可见时 AppBar 显示的标题。
+  final String title;
+
+  /// 非空时认证完成后自动打开此功能。功能是课表页且
+  /// [onScheduleHtml] 非空时走抓取（产物脱敏后交回）；其他
+  /// 只读功能且 [onFunctionHtml] 非空时提取正文 HTML 交回
+  /// 上层原生渲染。为空则只是把实例移入可见区展示门户页。
+  final PortalFunction? function;
+
+  /// 非空时页面加载后尝试用这组凭据自动登录（原生登录表单
+  /// 提交时传入）。
+  final PortalCredentials? initialCredentials;
+
+  /// 认证完成后立即结束请求（原生登录表单提交流程用）。
+  final bool closeOnAuthentication;
+
+  /// true=后台请求：实例停在停靠位运行（抓取/静默登录/
+  /// 导出）；false=可见请求：实例移入可见区供用户浏览，
+  /// 前台独占（抢占在跑的后台请求）。
+  final bool background;
+
+  /// true 时认证后对 [exportTargets] 逐个深链并把各页 DOM
+  /// 结构写入 JSON 文件，结果经 [onExported] 交回（第 10
+  /// 轮改为一步直达：原生页点一次即跑，不再先 push 门户页）。
+  final bool structureExport;
+
+  /// 结构导出的目标功能页清单（为空时只导当前页）。
+  final List<PortalFunction> exportTargets;
+
+  /// 后台任务令牌（第 9 轮）：由调度器签发，取消即协作式
+  /// 收尾（等待原语检查它、宿主页按取消语义结束请求，不记
+  /// 失败）。为空时本次请求不受调度器管理。
+  final WebViewCancellationToken? taskToken;
+
+  /// 课表抓取成功时的回调，参数为脱敏后的结构化产物
+  /// （见 [CaptureExtraction]）与学期。
+  final void Function(CaptureExtraction extraction, AcademicTerm term)?
+  onScheduleHtml;
+
+  /// 只读功能页正文提取成功时的回调，参数为脱敏后的 HTML。
+  final Future<void> Function(String html)? onFunctionHtml;
+
+  /// 抓取流程走完但产物不可用时报告内部失败原因码
+  /// （target 为 schedule/function）。上层据此把抓取状态
+  /// 落成带原因的失败，而不是只剩「読み取り中」。
+  final void Function(String target, String reason)? onCaptureFailed;
+
+  /// 结构导出完成时的回调（结果为空列表表示导出失败）。
+  final void Function(List<PortalStructureExportResult> results)? onExported;
+
+  final Completer<void> _finished = Completer<void>();
+
+  /// 请求收尾时完成。
+  Future<void> get finished => _finished.future;
+  bool get isFinished => _finished.isCompleted;
+
+  void complete() {
+    if (!_finished.isCompleted) _finished.complete();
+  }
+}
+
+/// 唯一实例的会话控制器（第 10 轮）：main 持有，宿主页在
+/// initState 注册自己。串行纪律：
+/// - 同时只允许一个活动请求；
+/// - 可见请求抢占正在跑的后台请求（宿主页先把后台请求按
+///   取消语义收尾，再接可见请求）；
+/// - 后台请求在可见请求活动时排队，等用户关页后自动启动。
+class PortalSessionController {
+  _PortalWebViewPageState? _host;
+  PortalSessionRequest? _active;
+  final List<PortalSessionRequest> _waiting = [];
+
+  /// 当前是否有可见请求占用实例（前台独占判定）。
+  bool get hasActiveVisible => _active != null && !_active!.background;
+
+  void _attach(_PortalWebViewPageState host) {
+    _host = host;
+    if (_active == null && _waiting.isNotEmpty) {
+      _activate(_waiting.removeAt(0));
+    }
+  }
+
+  void _detach(_PortalWebViewPageState host) {
+    if (identical(_host, host)) _host = null;
+  }
+
+  /// 启动一个请求，返回其完成 Future。
+  Future<void> start(PortalSessionRequest request) {
+    final active = _active;
+    if (active == null) {
+      _activate(request);
+    } else if (!request.background && active.background) {
+      // 前台独占：可见请求插到队首，并请宿主页收尾在跑的
+      // 后台请求；收尾完成时 _requestFinished 会激活队首。
+      _waiting.insert(0, request);
+      _host?._abortActiveRequest();
+    } else {
+      _waiting.add(request);
+    }
+    return request.finished;
+  }
+
+  void _activate(PortalSessionRequest request) {
+    _active = request;
+    _host?._startRequest(request);
+  }
+
+  void _requestFinished(PortalSessionRequest request) {
+    if (identical(_active, request)) _active = null;
+    if (_active == null && _waiting.isNotEmpty) {
+      _activate(_waiting.removeAt(0));
+    }
+  }
+
+  /// 凭据被清除后调用：宿主页作废已认证标记并回到门户入口，
+  /// 下一个请求重新走登录判定。
+  void invalidateSession() {
+    _host?._invalidateSession();
+  }
+}
+
+/// 全 app 唯一的常驻门户页（第 10 轮）。
+///
+/// 挂在 app 根部的 OverlayEntry 里，整个进程期不销毁。停靠
+/// 方式：1280×800、移出屏幕外（left:-10000）+ IgnorePointer
+/// ——不用 0×0（Chromium 会节流定时器），不用 Offstage 包
+/// WebView 本体（会冻结其布局/定时器）。可见请求到来时把
+/// 实例移入可见区，关页时移回停靠位，实例与会话都保留。
+/// 原 headless keeper 的职责（保活/静默登录）并入本实例：
+/// Windows 上 headless 不能转可见（第 10 轮三家外援共识），
+/// headless 路线整体删除。
 class PortalWebViewPage extends StatefulWidget {
   const PortalWebViewPage({
     required this.credentials,
-    required this.title,
     required this.externalSiteLabel,
     required this.navigationFallbackMessage,
     required this.loadFailedMessage,
     required this.loginFailedMessage,
     required this.silentLoginFailedMessage,
     required this.readScheduleLabel,
-    this.onScheduleHtml,
-    this.onFunctionHtml,
-    this.onNoticesHtml,
-    this.enableStructureExport = false,
-    this.exportTargets = const [],
-    this.initialCredentials,
-    this.closeOnAuthentication = false,
-    this.backgroundSession = false,
-    this.initialChildTitle,
-    this.onAuthenticated,
-    this.onCaptureFailed,
+    required this.sessionController,
     this.rememberPassword = true,
     this.onCredentialsAuthenticated,
     this.onSessionExpired,
-    this.onBackgroundSessionFinished,
-    this.initialFunction,
-    this.taskToken,
+    this.onAuthenticated,
     super.key,
   });
 
+  /// 凭据存储（静默登录守卫与登录成功落盘都经它）。
   final CredentialStore credentials;
-  final String title;
   final String externalSiteLabel;
   final String navigationFallbackMessage;
   final String loadFailedMessage;
   final String loginFailedMessage;
   final String silentLoginFailedMessage;
   final String readScheduleLabel;
-  /// 课表/通知的抓取产物（第 7 轮起为提取产物：HTML＋帧级诊断）。
-  /// 四态判定与解析在接收方（main）完成：抓到 HTML 不等于成功，
-  /// 诊断随产物一起上交，断点不再靠现象反推。
-  final void Function(CaptureExtraction extraction, AcademicTerm term)?
-  onScheduleHtml;
-  final Future<void> Function(String html)? onFunctionHtml;
-  final Future<void> Function(CaptureExtraction extraction)? onNoticesHtml;
 
-  /// 「ページ構造を書き出す」调试模式（第 7 轮）：为 true 时
-  /// AppBar 显示导出按钮，对当前门户页执行脱敏快照并保存为
-  /// 本地 JSON 文件。仅本地调试使用，入口挂在マイページ。
-  final bool enableStructureExport;
-
-  /// 导出前要先加载到就绪的目标功能页（第 8 轮）。第 7 轮的
-  /// 导出只拍 WebView 当前页：用户在原生课表页点导出，打开的
-  /// 门户页停在首页，导出的只是 portlet 外壳（真实快照已证实，
-  /// 功能内容在 #main-frame 的 iframe 里、当时还是空白）。
-  /// 本轮改为：点导出后先逐个把 [exportTargets] 导航进
-  /// main-frame 并等内容就绪，再逐个快照保存，导出的才是功能
-  /// 页的真实结构。为空时退回第 7 轮行为（拍当前页）。
-  final List<PortalFunction> exportTargets;
-
-  /// 抓取在 WebView 侧失败时上报（target 为 'schedule' / 'notices' /
-  /// 'function'，reason 为稳定短代码）。此前每一级失败都只剩页内
-  /// 一闪而过的 snackbar，页面关掉后原生侧无从分辨「抓过但失败」
-  /// 与「从未抓过」；经此回调把失败留成应用状态（第 6 轮）。
-  /// 抓到 HTML 本身不算成功——解析成败由回调接收方（main）判定，
-  /// 故成功路径不经此回调。
-  final void Function(String target, String reason)? onCaptureFailed;
-  final PortalCredentials? initialCredentials;
-  final bool closeOnAuthentication;
-  final bool backgroundSession;
-  final String? initialChildTitle;
-  final Future<void> Function()? onAuthenticated;
+  /// 唯一实例的会话控制器：请求经它串行进入本页。
+  final PortalSessionController sessionController;
 
   /// Whether credentials may be stored on disk and reused for silent
   /// login. When false, passwords stay in memory only.
@@ -104,16 +231,9 @@ class PortalWebViewPage extends StatefulWidget {
   /// be attempted, so the app can return to its own login page instead of
   /// showing a silent-login failure banner.
   final VoidCallback? onSessionExpired;
-  final VoidCallback? onBackgroundSessionFinished;
-  final PortalFunction? initialFunction;
 
-  /// 后台任务调度器的取消令牌（第 9 轮整合设计）。由 main 侧
-  /// 调度器在启动本页对应的任务时注入：抓取被高优先级任务
-  /// （导出/续期）抢占、或渲染进程退出时，令牌取消，本页随即
-  /// 触发在途等待脚本的 abort 钩子、stopLoading 硬件中断并
-  /// 结束后台会话，不等满脚本超时。可见页（手动浏览/导出）
-  /// 不传，行为与此前一致。
-  final WebViewCancellationToken? taskToken;
+  /// 认证状态确认后（凭据验证或会话仍有效）通知上层更新。
+  final Future<void> Function()? onAuthenticated;
 
   @override
   State<PortalWebViewPage> createState() => _PortalWebViewPageState();
@@ -131,15 +251,30 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     widget.credentials,
   );
   InAppWebViewController? _controller;
-  HeadlessInAppWebView? _headlessWebView;
 
   /// The shared WebView environment (Windows only; null elsewhere).
-  /// Resolved before any WebView is created: the environment must
-  /// exist first so every WebView on the page — and every other
-  /// feature page — runs in the same browser profile and the portal
-  /// session survives from page to page.
+  /// Resolved before the WebView is created: the environment must
+  /// exist first so the single instance runs in the app-wide browser
+  /// profile and the portal session survives across requests.
   WebViewEnvironment? _webViewEnvironment;
   bool _environmentReady = false;
+
+  /// 当前活动请求（第 10 轮）。为空时宿主页只是停靠待命：
+  /// 页面状态变化不触发任何导航/登录动作（静默登录仅在
+  /// rememberPassword 时由登录分支按既有口径处理）。
+  PortalSessionRequest? _request;
+
+  /// 实例当前是否移入可见区（可见请求活动时为 true）。
+  bool _portalVisible = false;
+
+  /// WebView 控件代数：渲染进程退出后 +1 换代重建（串行：
+  /// 先置空旧 controller、收尾旧请求，才建新控件），永不
+  /// 双实例并存。
+  int _webViewGeneration = 0;
+
+  /// 本请求是否正在收尾（防 _finishBackgroundSession 重入）。
+  bool _requestFinishing = false;
+
   PortalCredentials? _pendingCredentials;
   bool _awaitingManualLogin = false;
 
@@ -156,20 +291,14 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
   /// _captureSchedule 等读取后经 onCaptureFailed 上报。
   String? _lastCaptureFailureReason;
 
-  /// 正在进行中的抓取目标（'schedule' / 'notices' / 'function'，
-  /// 第 8 轮）。抓取开始时置位、产物交付或失败上报后清零；
-  /// 后台会话若在抓取进行中被结束（预认证超时、主帧加载错误、
-  /// headless 启动失败等异常路径），_finishBackgroundSession
-  /// 据此补报 capture_session_ended，保证原生侧状态必有终态，
-  /// 不再永远停在「读取中」。
+  /// 正在进行中的抓取目标（'schedule' / 'function'，第 8 轮）。
+  /// 抓取开始时置位、产物交付或失败上报后清零；请求若在抓取
+  /// 进行中被结束（预认证超时、主帧加载错误等异常路径），
+  /// _finishBackgroundSession 据此补报 capture_session_ended，
+  /// 保证原生侧状态必有终态，不再永远停在「读取中」。
   String? _capturePendingTarget;
 
-  /// 本页的抓取是否已落终态（产物交付或失败上报，第 9 轮）。
-  /// 第 8 轮的补报只覆盖「抓取已开始」的会话结束；认证没过
-  /// （静默登录失败、预认证 30 秒超时）时抓取根本没开始、
-  /// _capturePendingTarget 还是 null，会话照样被结束，原生侧
-  /// 状态却永远停在「读取中」——本轮在 _finishBackgroundSession
-  /// 里对未落终态的抓取型后台会话按其目标补报，堵上这个缺口。
+  /// 本请求的抓取是否已落终态（产物交付或失败上报，第 9 轮）。
   bool _captureSettled = false;
 
   /// 最近一次 main-frame 就绪等待的结论（第 8 轮），抓取产物
@@ -186,8 +315,13 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
   int _baselineSequence = 0;
   bool _holdsLoginLock = false;
   bool _authenticated = false;
+
+  /// 最近一次确认已认证的时刻（第 10 轮）：后台抓取距上次
+  /// 认证超过 25 分钟时先回门户入口复检会话（门户会话约
+  /// 30 分钟），而不是直接深链撞过期页。
+  DateTime? _lastAuthenticatedAt;
   bool _navigationStarted = false;
-  bool _backgroundSessionFinished = false;
+  bool _exportStarted = false;
   bool _externalSite = false;
   String? _lastPageState;
   Uri? _currentUrl;
@@ -247,44 +381,197 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     })();
   ''';
 
-  bool get _isScheduleFunction => widget.initialFunction?.name == '履修登録状況照会';
-  bool get _isNoticesFunction => widget.initialFunction?.name == '新着掲示';
+  PortalFunction? get _initialFunction => _request?.function;
+  bool get _backgroundSession => _request?.background ?? false;
+  bool get _isScheduleFunction => _initialFunction?.name == '履修登録状況照会';
+
+  /// 当前平台是否有 WebView 实现：以插件平台实例是否注册
+  /// 为准（真机启动时由插件注册；widget 测试宿主不注册，
+  /// defaultTargetPlatform 在测试里报 android、不可靠）。
+  /// 无实现时不建控件：后台请求按会话不可用立即收尾（与旧
+  /// headless 构造抛错的收尾口径一致），可见请求只显示空壳。
+  bool get _webViewSupported => InAppWebViewPlatform.instance != null;
 
   @override
   void initState() {
     super.initState();
-    _pendingCredentials = widget.initialCredentials;
-    _awaitingManualLogin = widget.initialCredentials != null;
-    _submitPendingCredentials = widget.initialCredentials != null;
-    if (widget.backgroundSession) {
-      _backgroundSessionTimeout = Timer(const Duration(seconds: 30), () {
-        if (!_authenticated) unawaited(_finishBackgroundSession());
-      });
-    }
-    // 调度器取消（抢占/渲染进程退出）→ 本页即时收尾（第 9 轮
-    // 整合设计）：触发在途等待的 abort 钩子、stopLoading
-    // 硬件中断、结束后台会话。回调在取消时同步触发，内部
-    // 动作全部 unawaited/尽力而为，不阻塞调度器。
-    widget.taskToken?.registerCancelCallback(_onTaskCancelled);
+    widget.sessionController._attach(this);
     unawaited(_resolveEnvironment());
   }
 
-  /// 任务令牌被取消时的收尾（第 9 轮）。stopLoading 会销毁
-  /// 页内脚本上下文，等待脚本的 abort 钩子要赶在它之前触发
-  /// （钩子触发失败也无妨：Dart 侧等待已用 Future.any 与
-  /// token 竞速脱身，钩子只是让 JS 侧观察器/定时器及时清理、
-  /// 不留残影）。
+  // ------------------------------------------------------------------
+  // 请求生命周期（第 10 轮）
+  // ------------------------------------------------------------------
+
+  /// 控制器激活一个新请求时调用：重置每请求状态、登记取消
+  /// 回调、（后台请求）启动 30 秒预认证兜底，然后驱动流程。
+  void _startRequest(PortalSessionRequest request) {
+    _request = request;
+    _requestFinishing = false;
+    _captureSettled = false;
+    _capturePendingTarget = null;
+    _lastCaptureFailureReason = null;
+    _navigationStarted = false;
+    _exportStarted = false;
+    _pendingCredentials = request.initialCredentials;
+    _awaitingManualLogin = request.initialCredentials != null;
+    _submitPendingCredentials = request.initialCredentials != null;
+    _manualSubmitUntracked = false;
+    // 调度器取消（抢占/渲染进程退出）→ 本请求即时收尾（第 9
+    // 轮整合设计）：触发在途等待的 abort 钩子并结束请求。
+    // 回调在取消时同步触发，内部动作全部 unawaited/尽力而
+    // 为，不阻塞调度器。
+    request.taskToken?.registerCancelCallback(_onTaskCancelled);
+    if (request.background) {
+      _backgroundSessionTimeout?.cancel();
+      _backgroundSessionTimeout = Timer(const Duration(seconds: 30), () {
+        if (!_authenticated && identical(_request, request)) {
+          unawaited(_finishBackgroundSession());
+        }
+      });
+    }
+    if (!request.background && mounted) {
+      setState(() => _portalVisible = true);
+    }
+    if (!_webViewSupported) {
+      if (request.background) {
+        // 无 WebView 实现的平台：请求按会话不可用收尾，但
+        // 不在 controller.start 的同步调用栈里立刻完成
+        // （避免重入调度器、也让「読み取り中」状态有机会
+        // 渲染一帧，与旧实现等环境解析后才收尾的时序一致），
+        // 推迟到本帧结束。
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (identical(_request, request)) {
+            unawaited(_finishBackgroundSession());
+          }
+        });
+      }
+      return;
+    }
+    unawaited(_driveRequest());
+  }
+
+  /// 请求开始后的流程驱动：实例已认证（且后台抓取的会话未
+  /// 超过 25 分钟复检阈值）时直接派发；未认证时把实例导航
+  /// 回门户入口，由页面状态机（观察器回报 → 登录 → 已认证
+  /// 分支）接手派发。静默登录进行中则不重复导航，等它完成
+  /// 后的已认证回报来派发。
+  Future<void> _driveRequest() async {
+    final request = _request;
+    if (request == null) return;
+    if (_authenticated && !_sessionStaleFor(request)) {
+      _dispatchAuthenticated();
+      return;
+    }
+    if (_silentLoginInProgress) return;
+    await _loadPortalHome();
+  }
+
+  /// 后台请求的会话复检阈值（第 10 轮）：距上次确认已认证
+  /// 超过 25 分钟（门户会话约 30 分钟）先回入口复检，避免
+  /// 深链直接撞上过期页把失败记错断点。
+  bool _sessionStaleFor(PortalSessionRequest request) {
+    if (!request.background) return false;
+    final last = _lastAuthenticatedAt;
+    if (last == null) return true;
+    return DateTime.now().difference(last) > const Duration(minutes: 25);
+  }
+
+  /// 已认证后的统一派发（状态机的已认证分支与 _driveRequest
+  /// 的快速路径共用）：按请求类型收尾/导出/打开功能。
+  void _dispatchAuthenticated() {
+    final request = _request;
+    if (request == null) return;
+    if (request.closeOnAuthentication) {
+      if (request.background) {
+        unawaited(_finishBackgroundSession());
+      } else {
+        _completeRequest();
+      }
+      return;
+    }
+    if (request.structureExport) {
+      if (!_exportStarted) {
+        _exportStarted = true;
+        unawaited(_runStructureExport());
+      }
+      return;
+    }
+    if (request.function != null && !_navigationStarted) {
+      _navigationStarted = true;
+      unawaited(_openInitialFunction());
+    }
+  }
+
+  /// 把实例导航回门户入口，强制状态机重新回报页面状态。
+  Future<void> _loadPortalHome() async {
+    final controller = _controller;
+    if (controller == null) {
+      // 控件还没建：建成后的首次加载会驱动状态机，请求届时
+      // 由已认证/登录分支派发，不在这里补动作。
+      return;
+    }
+    _lastPageState = null;
+    try {
+      await controller.loadUrl(
+        urlRequest: URLRequest(url: WebUri(portalBaseUrl)),
+      );
+    } on Exception {
+      _logDiagnostic('portal home reload failed', url: _currentUrl);
+    }
+  }
+
+  /// 控制器在可见请求抢占后台请求时调用：按取消语义收尾
+  /// 当前请求（在途等待触发 abort 钩子；抓取终态由 main 侧
+  /// 令牌语义裁决——调度器先行取消令牌时 _onTaskCancelled
+  /// 已走同一路，两路幂等）。
+  void _abortActiveRequest() {
+    for (final waitId in _activeWaitIds.toList()) {
+      _fireWaitAbort(waitId);
+    }
+    if (_backgroundSession) {
+      unawaited(_finishBackgroundSession());
+    }
+  }
+
+  /// 凭据被清除后作废会话标记并回入口（控制器转达）。
+  void _invalidateSession() {
+    _authenticated = false;
+    _lastAuthenticatedAt = null;
+    unawaited(_loadPortalHome());
+  }
+
+  /// 结束当前请求：停靠实例、完成请求的 Future、通知控制
+  /// 器激活下一个排队请求。
+  void _completeRequest() {
+    final request = _request;
+    if (request == null) return;
+    _backgroundSessionTimeout?.cancel();
+    _request = null;
+    _portalVisible = false;
+    if (mounted) setState(() {});
+    request.complete();
+    widget.sessionController._requestFinished(request);
+  }
+
+  /// 用户在可见区点返回：结束可见请求并停靠实例（实例与
+  /// 会话都保留，下次打开功能页直接复用）。
+  void _dismissVisibleRequest() {
+    final request = _request;
+    if (request == null || request.background) return;
+    _completeRequest();
+  }
+
+  /// 任务令牌被取消时的收尾（第 9 轮，协作式）。第 10 轮起
+  /// 去掉硬 stopLoading：它会销毁页内脚本上下文，未完成的
+  /// JS 调用会撞上已释放的执行环境；协作式取消只触发等待
+  /// 脚本的 abort 钩子（JS 侧观察器/定时器清理），Dart 侧
+  /// 等待已用 Future.any 与令牌竞速脱身，足够了。
   void _onTaskCancelled() {
     for (final waitId in _activeWaitIds.toList()) {
       _fireWaitAbort(waitId);
     }
-    final controller = _controller;
-    if (controller != null) {
-      unawaited(
-        controller.stopLoading().catchError((_) {}),
-      );
-    }
-    if (widget.backgroundSession) {
+    if (_backgroundSession) {
       unawaited(_finishBackgroundSession());
     }
   }
@@ -313,80 +600,85 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
       _webViewEnvironment = environment;
       _environmentReady = true;
     });
-    if (widget.backgroundSession && !_backgroundSessionFinished) {
-      try {
-        _headlessWebView = _createHeadlessWebView();
-      } on Object {
-        // 平台没有 WebView 实现时（插件未注册的宿主等）：
-        // HeadlessInAppWebView 构造会抛断言 Error（不是
-        // Exception）。后台会话按不可用收尾，不许把页面拖崩；
-        // 真机 Windows 上插件在位，不走这条。
-        _logDiagnostic('headless WebView unavailable on this platform');
-        await _finishBackgroundSession();
-        return;
-      }
-      await _runHeadlessWebView();
-    }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (widget.backgroundSession) return const Offstage();
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.title),
-        actions: [
-          if (widget.enableStructureExport)
-            IconButton(
-              tooltip: 'ページ構造を書き出す',
-              onPressed: _exportPageStructure,
-              icon: const Icon(Icons.code_outlined),
-            ),
-          if (_isScheduleFunction && widget.onScheduleHtml != null)
-            IconButton(
-              tooltip: widget.readScheduleLabel,
-              onPressed: _captureScheduleManually,
-              icon: const Icon(Icons.download_outlined),
-            ),
-          if (_lastLoginFailureReason != null)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              child: Text(
-                '最近一次登录失败：$_lastLoginFailureReason',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ),
-        ],
-      ),
-      body: Column(
-        children: [
-          if (_externalSite)
-            Card(
-              margin: const EdgeInsets.all(8),
-              child: ListTile(
-                leading: const Icon(Icons.open_in_new),
-                title: Text(widget.externalSiteLabel),
-              ),
-            ),
-          Expanded(
-            // 以前这里包着 IgnorePointer，可见门户页完全收不到触摸，
-            // 登录失败横幅让用户「在门户页确认输入、手动重试」却根本点不动，
-            // 是死路。2026-12-15 移除，手动兜底恢复可用。
-            child: !_environmentReady
-                ? const Center(child: CircularProgressIndicator())
-                : InAppWebView(
-                    initialUrlRequest: URLRequest(url: WebUri(portalBaseUrl)),
-                    webViewEnvironment: _webViewEnvironment,
-                    initialSettings: _webViewSettings,
-                    onWebViewCreated: _onWebViewCreated,
-                    shouldOverrideUrlLoading: _shouldOverrideUrlLoading,
-                    onCreateWindow: _onCreateWindow,
-                    onLoadStart: _onLoadStart,
-                    onLoadStop: _onLoadStop,
-                    onReceivedError: _onReceivedError,
+    final request = _request;
+    final visible = _portalVisible;
+    final mediaSize = MediaQuery.of(context).size;
+    return Positioned(
+      left: visible ? 0 : -10000,
+      top: 0,
+      width: visible ? mediaSize.width : 1280,
+      height: visible ? mediaSize.height : 800,
+      child: IgnorePointer(
+        ignoring: !visible,
+        child: Scaffold(
+          appBar: AppBar(
+            leading: visible
+                ? IconButton(
+                    icon: const Icon(Icons.arrow_back),
+                    onPressed: _dismissVisibleRequest,
+                  )
+                : null,
+            title: Text(request?.title ?? ''),
+            actions: [
+              if (visible &&
+                  _isScheduleFunction &&
+                  request?.onScheduleHtml != null)
+                IconButton(
+                  tooltip: widget.readScheduleLabel,
+                  onPressed: _captureScheduleManually,
+                  icon: const Icon(Icons.download_outlined),
+                ),
+              if (_lastLoginFailureReason != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 4,
                   ),
+                  child: Text(
+                    '最近一次登录失败：$_lastLoginFailureReason',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+            ],
           ),
-        ],
+          body: Column(
+            children: [
+              if (_externalSite)
+                Card(
+                  margin: const EdgeInsets.all(8),
+                  child: ListTile(
+                    leading: const Icon(Icons.open_in_new),
+                    title: Text(widget.externalSiteLabel),
+                  ),
+                ),
+              Expanded(
+                child: !_environmentReady
+                    ? const Center(child: CircularProgressIndicator())
+                    : !_webViewSupported
+                    ? const SizedBox.shrink()
+                    : InAppWebView(
+                        key: ValueKey<int>(_webViewGeneration),
+                        initialUrlRequest: URLRequest(
+                          url: WebUri(portalBaseUrl),
+                        ),
+                        webViewEnvironment: _webViewEnvironment,
+                        initialSettings: _webViewSettings,
+                        onWebViewCreated: _onWebViewCreated,
+                        shouldOverrideUrlLoading: _shouldOverrideUrlLoading,
+                        onCreateWindow: _onCreateWindow,
+                        onLoadStart: _onLoadStart,
+                        onLoadStop: _onLoadStop,
+                        onReceivedError: _onReceivedError,
+                        onRenderProcessGone: _onRenderProcessGone,
+                      ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -397,89 +689,62 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     supportMultipleWindows: true,
   );
 
-  HeadlessInAppWebView _createHeadlessWebView() => HeadlessInAppWebView(
-    initialUrlRequest: URLRequest(url: WebUri(portalBaseUrl)),
-    webViewEnvironment: _webViewEnvironment,
-    // 非零逻辑视口（第 5 轮起）：0x0 的 headless 视图会被
-    // Chromium 节流定时器、门户脚本也可能跳过渲染，后台抓取
-    // 与静默登录都跑在这个视图里，尺寸不能省。
-    initialSize: const Size(1280, 800),
-    initialSettings: _webViewSettings,
-    onWebViewCreated: _onWebViewCreated,
-    shouldOverrideUrlLoading: _shouldOverrideUrlLoading,
-    onCreateWindow: _onCreateWindow,
-    onLoadStart: _onLoadStart,
-    onLoadStop: _onLoadStop,
-    onReceivedError: _onReceivedError,
-    onRenderProcessGone: _onRenderProcessGone,
-  );
-
-  /// WebView2 渲染进程退出（第 9 轮）：进程一死，这个视图上的
-  /// 在途脚本调用只能等各自的 Dart 侧超时（10–17 秒）才收尾，
-  /// 视图本身也不会自愈。后台会话直接按异常结束处理（在途
-  /// 抓取经 _finishBackgroundSession 补报终态），下一次读取
-  /// 会新建视图，等于快速失败加重建；可见页只留日志，页面
-  /// 还在用户手里，由用户返回重进。
+  /// WebView2 渲染进程退出（第 9 轮机制 + 第 10 轮串行重建）。
+  ///
+  /// 首行先置空 controller 引用：进程已死，任何迟到的在途
+  /// 调用都不许再碰旧 controller。随后按进程退出取消令牌
+  /// （在跑任务快速失败、不等脚本超时）、收尾后台请求，最
+  /// 后才换代重建控件——置空 → 收尾 → 再建，永不双实例。
   Future<void> _onRenderProcessGone(
     InAppWebViewController controller,
     RenderProcessGoneDetail detail,
   ) async {
+    _controller = null;
     _logDiagnostic(
       'render process gone didCrash=${detail.didCrash}',
       url: _currentUrl,
     );
-    // 令牌以 renderProcessGone 取消（第 9 轮）：_onTaskCancelled
-    // 随即收尾后台会话，调度器侧的任务以取消异常快速失败，
-    // 不等满脚本超时；main 侧靠 cancelReason 区分「进程退出」
-    // 与「被抢占」（前者照常落失败终态，后者不记失败）。
-    widget.taskToken?.cancel(reason: CancelReason.renderProcessGone);
-    if (widget.backgroundSession) {
+    _authenticated = false;
+    _lastAuthenticatedAt = null;
+    _request?.taskToken?.cancel(reason: CancelReason.renderProcessGone);
+    if (_backgroundSession) {
       await _finishBackgroundSession();
+    }
+    if (mounted) {
+      setState(() => _webViewGeneration++);
     }
   }
 
-  Future<void> _runHeadlessWebView() async {
-    try {
-      await _headlessWebView?.run();
-    } on Exception {
-      _logDiagnostic('headless WebView failed to start');
-      await _finishBackgroundSession();
-    }
-  }
-
+  /// 后台请求收尾（第 10 轮）：抓取进行中请求被异常结束时
+  /// 补报失败，让原生侧状态落到终态；正常完成路径在交付
+  /// 产物/上报失败时已清零 _capturePendingTarget，不会走到
+  /// 这里重复上报。最后经 _completeRequest 停靠并交棒。
   Future<void> _finishBackgroundSession() async {
-    if (_backgroundSessionFinished) return;
-    _backgroundSessionFinished = true;
+    final request = _request;
+    if (request == null || !request.background) return;
+    if (_requestFinishing || request.isFinished) return;
+    _requestFinishing = true;
     _backgroundSessionTimeout?.cancel();
-    // 抓取进行中会话被异常结束（第 8 轮）：补报失败，让原生侧
-    // 状态落到终态。正常完成路径在交付产物/上报失败时已清零
-    // _capturePendingTarget，不会走到这里重复上报。
     var pendingTarget = _capturePendingTarget;
-    if (pendingTarget == null && widget.backgroundSession && !_captureSettled) {
-      // 抓取还没开始会话就结束了（第 9 轮补的缺口）：认证没过
-      // （静默登录失败、预认证超时、渲染进程退出、平台无
-      // WebView）时 _openInitialFunction 根本没跑到，
-      // _capturePendingTarget 一直是 null，第 8 轮的补报覆盖
-      // 不到——原生侧状态会永远停在「读取中」，且按目标各自
-      // 判的防重复会把之后的读取全部挡掉。本页若是抓取型
-      // 后台会话（课表/通知且回调在位），按其目标补报。
-      if (_isScheduleFunction && widget.onScheduleHtml != null) {
+    if (pendingTarget == null && !_captureSettled) {
+      // 抓取还没开始请求就结束了（第 9 轮补的缺口）：认证
+      // 没过（静默登录失败、预认证超时、渲染进程退出、平台
+      // 无 WebView）时 _openInitialFunction 根本没跑到，
+      // _capturePendingTarget 一直是 null——原生侧状态会永远
+      // 停在「读取中」。本请求若是课表抓取型（回调在位），
+      // 按其目标补报。
+      if (_isScheduleFunction && request.onScheduleHtml != null) {
         pendingTarget = 'schedule';
-      } else if (_isNoticesFunction && widget.onNoticesHtml != null) {
-        pendingTarget = 'notices';
       }
     }
     if (pendingTarget != null) {
       _capturePendingTarget = null;
       _logDiagnostic(
-        'background session ended mid-capture target=$pendingTarget',
+        'background request ended mid-capture target=$pendingTarget',
       );
-      widget.onCaptureFailed?.call(pendingTarget, 'capture_session_ended');
+      request.onCaptureFailed?.call(pendingTarget, 'capture_session_ended');
     }
-    final webView = _headlessWebView;
-    _headlessWebView = null;
-    if (webView != null) await webView.dispose();
-    widget.onBackgroundSessionFinished?.call();
+    _completeRequest();
   }
 
   void _onWebViewCreated(InAppWebViewController controller) {
@@ -562,7 +827,7 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
   ) {
     _logDiagnostic('load error', url: request.url);
     if (request.isForMainFrame == true) {
-      if (widget.backgroundSession) {
+      if (_backgroundSession) {
         unawaited(_finishBackgroundSession());
       } else {
         _showMessage(widget.loadFailedMessage);
@@ -631,6 +896,7 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     switch (state) {
       case PortalPageState.authenticated:
         _authenticated = true;
+        _lastAuthenticatedAt = DateTime.now();
         _backgroundSessionTimeout?.cancel();
         _loginGuard.authenticated();
         _releaseLoginLock();
@@ -654,21 +920,16 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
           }
         }
         await widget.onAuthenticated?.call();
-        if (widget.closeOnAuthentication && mounted) {
-          if (widget.backgroundSession) {
-            await _finishBackgroundSession();
-          } else {
-            Navigator.of(context).pop();
-          }
-          return null;
-        }
-        if (widget.initialFunction != null && !_navigationStarted) {
-          _navigationStarted = true;
-          await _openInitialFunction();
-        }
+        // 统一派发（第 10 轮）：收尾型请求在此结束、导出与
+        // 功能导航在此启动。无活动请求时（常驻待命）什么都
+        // 不做——会话标记已更新，下一个请求走快速路径。
+        _dispatchAuthenticated();
       case PortalPageState.authenticating:
         return null;
       case PortalPageState.login:
+        // 会话中途过期回到登录页：正在跑的导航作废，重登
+        // 成功后由已认证分支重新派发打开目标功能。
+        _navigationStarted = false;
         if (_pendingCredentials != null && _submitPendingCredentials) {
           _submitPendingCredentials = false;
           await _submitCredentials(_pendingCredentials!);
@@ -696,12 +957,11 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
         }
         if (!widget.rememberPassword) {
           // No stored credentials may be used and no silent-login failure
-          // banner should be shown: hand the user back to the app login page.
-          if (!widget.backgroundSession) {
+          // banner should be shown: hand the user back to the app login page
+          // instead of showing a silent-login failure banner.
+          if (_request != null && !_backgroundSession) {
             widget.onSessionExpired?.call();
-            if (mounted) {
-              Navigator.of(context).pop();
-            }
+            _completeRequest();
           }
           return null;
         }
@@ -846,8 +1106,9 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
   }
 
   Future<void> _openInitialFunction() async {
-    final function = widget.initialFunction;
-    if (function == null) return;
+    final request = _request;
+    final function = request?.function;
+    if (request == null || function == null) return;
     PortalNavigationOutcome? outcome;
     var navigationTimedOut = false;
     try {
@@ -857,24 +1118,9 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
       navigationTimedOut = true;
       _logDiagnostic('deep-link timeout', url: _currentUrl);
     }
-    if (outcome == PortalNavigationOutcome.arrived &&
-        widget.initialChildTitle != null) {
-      final title = widget.initialChildTitle!;
-      final clicked = await clickChild(title);
-      final arrived = clicked && await waitForTitle(title);
-      _logDiagnostic(
-        'child navigation clicked=$clicked arrived=$arrived',
-        url: _currentUrl,
-      );
-      if (!arrived && mounted) {
-        _showMessage(
-          widget.navigationFallbackMessage.replaceFirst('{function}', title),
-        );
-      }
-    }
-    // 课表・通知的抓取不再以深链「到达」为前置条件（第 6 轮）：
+    // 课表抓取不再以深链「到达」为前置条件（第 6 轮）：
     // 标题校验是精确字符串匹配，真实页面标题多一个后缀就会误判
-    // 未到达，而数据可能已经在屏。课表/通知解析器对页面结构有
+    // 未到达，而数据可能已经在屏。课表解析器对页面结构有
     // 严格校验，抓错页只会响亮地解析失败、不会填错数据，故先试
     // 抓取、以解析结果为准；导航没到达又抓失败时，把导航结果
     // 拼进失败原因（navigation_not_arrived / navigation_timeout），
@@ -882,14 +1128,12 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     // 只读功能内容不同：通用解析器对栏目页也能「解析成功」，
     // 抓错页会填错内容，故维持到达后才抓。
     final isScheduleCapture =
-        _isScheduleFunction && widget.onScheduleHtml != null;
-    final isNoticesCapture = _isNoticesFunction && widget.onNoticesHtml != null;
-    if (isScheduleCapture || isNoticesCapture) {
+        _isScheduleFunction && request.onScheduleHtml != null;
+    if (isScheduleCapture) {
       _lastCaptureFailureReason = null;
-      _capturePendingTarget = isScheduleCapture ? 'schedule' : 'notices';
-      final captured = isScheduleCapture
-          ? await _captureSchedule()
-          : await _captureNotices();
+      _capturePendingTarget = 'schedule';
+      final captured = await _captureSchedule();
+      if (!identical(_request, request)) return;
       if (!captured) {
         var reason = _lastCaptureFailureReason ?? 'capture_failed';
         if (navigationTimedOut) {
@@ -897,10 +1141,7 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
         } else if (outcome != PortalNavigationOutcome.arrived) {
           reason = 'navigation_not_arrived+$reason';
         }
-        _reportCaptureFailure(
-          isScheduleCapture ? 'schedule' : 'notices',
-          reason,
-        );
+        _reportCaptureFailure('schedule', reason);
         if (mounted) {
           _showMessage(
             widget.navigationFallbackMessage.replaceFirst(
@@ -909,10 +1150,10 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
             ),
           );
         }
-        // 后台抓取失败即结束会话（第 8 轮）：失败已上报、状态
-        // 已落终态，会话留着只会占住覆盖层条目。可见页维持
-        // 第 6 轮行为（留在页内让用户看消息/手动重试）。
-        if (widget.backgroundSession) {
+        // 后台抓取失败即结束请求（第 8 轮）：失败已上报、状态
+        // 已落终态。可见页维持第 6 轮行为（留在页内让用户看
+        // 消息/手动重试）。
+        if (request.background) {
           await _finishBackgroundSession();
         }
       }
@@ -920,16 +1161,17 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     }
     if (outcome == PortalNavigationOutcome.arrived &&
         function.isReadOnly &&
-        widget.onFunctionHtml != null) {
+        request.onFunctionHtml != null) {
       _lastCaptureFailureReason = null;
       _capturePendingTarget = 'function';
       final captured = await _captureFunctionContent();
+      if (!identical(_request, request)) return;
       if (!captured) {
         _reportCaptureFailure(
           'function',
           _lastCaptureFailureReason ?? 'capture_failed',
         );
-        if (widget.backgroundSession) {
+        if (request.background) {
           await _finishBackgroundSession();
         }
       }
@@ -948,13 +1190,15 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
   }
 
   void _reportCaptureFailure(String target, String reason) {
-    // 失败已上报 = 抓取落终态，清掉进行中标记，避免后台会话
+    // 失败已上报 = 抓取落终态，清掉进行中标记，避免请求
     // 结束时重复补报（第 8 轮）。
     _captureSettled = true;
     if (_capturePendingTarget == target) _capturePendingTarget = null;
-    _logDiagnostic('capture failed target=$target reason=$reason',
-        url: _currentUrl);
-    widget.onCaptureFailed?.call(target, reason);
+    _logDiagnostic(
+      'capture failed target=$target reason=$reason',
+      url: _currentUrl,
+    );
+    _request?.onCaptureFailed?.call(target, reason);
   }
 
   /// AppBar 手动抓取按钮：失败同样经 onCaptureFailed 留痕，
@@ -970,17 +1214,16 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     }
   }
 
-  /// 抓取完成后的收尾（第 8 轮）：后台抓取结束后台会话，
-  /// 可见页维持产物交付后自关。抓取自本轮起与可见浏览隔离
-  /// （读取按钮走后台会话，见 main 侧 _startScheduleRead），
-  /// 用户切换原生页、打开或关闭可见门户页都碰不到抓取——
-  /// 第 7 轮抓取寄生在可见页路由上、页面一关就被落成
-  /// interrupted 的路径已不存在。
+  /// 抓取完成后的收尾（第 8 轮改，第 10 轮适配单实例）：
+  /// 后台抓取结束后台请求；可见只读抓取产物交付后结束可见
+  /// 请求、实例停靠回原生页（不再 pop 路由——宿主页没有
+  /// 路由可 pop）。抓取自第 8 轮起与可见浏览隔离：读取按钮
+  /// 走后台请求，用户切换原生页碰不到抓取。
   Future<void> _closeCapturePage() async {
-    if (widget.backgroundSession) {
+    if (_backgroundSession) {
       await _finishBackgroundSession();
-    } else if (mounted) {
-      Navigator.of(context).pop();
+    } else {
+      _completeRequest();
     }
   }
 
@@ -1002,7 +1245,7 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
   }) async {
     final controller = _controller;
     if (controller == null) return null;
-    final token = widget.taskToken;
+    final token = _request?.taskToken;
     final waitId =
         'wait-${++_waitSequence}-${DateTime.now().microsecondsSinceEpoch}';
     _activeWaitIds.add(waitId);
@@ -1032,9 +1275,7 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
         unawaited(scriptFuture.then((_) {}, onError: (_) {}));
         result = await Future.any<CallAsyncJavaScriptResult?>([
           scriptFuture,
-          token.onCancelled.then<CallAsyncJavaScriptResult?>(
-            (_) => null,
-          ),
+          token.onCancelled.then<CallAsyncJavaScriptResult?>((_) => null),
         ]);
         if (token.isCancelled) {
           _logDiagnostic(
@@ -1121,10 +1362,13 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     );
   }
 
-  /// 抓到提取产物并交给上层回调返回 true；失败返回 false 且
+  /// 抓到提取产物并交给请求回调返回 true；失败返回 false 且
   /// _lastCaptureFailureReason 已写入原因（由调用方上报）。
   /// 注意抓到产物不等于成功：四态判定与解析成败由上层回调判定。
+  /// 第 10 轮加请求同一性守卫：请求已被抢占/结束时迟到的产物
+  /// 不许投递给新请求。
   Future<bool> _captureSchedule() async {
+    final request = _request;
     final term = academicTermForDate(DateTime.now());
     // 先等功能页真正加载进 main-frame 的 iframe 再动学期与
     // 提取（第 8 轮）：学期控件与课表都在 iframe 文档里，
@@ -1139,7 +1383,7 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     final baselineId = await _prepareReloadBaseline();
     final didSwitch = await _selectCurrentTerm(term);
     if (didSwitch == null) {
-      // controller 已消失（页面被销毁）才进这里，属真失败。
+      // controller 已消失（控件换代重建）才进这里，属真失败。
       _lastCaptureFailureReason = 'page_not_ready';
       return false;
     }
@@ -1157,21 +1401,8 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     }
     final extraction = await _runExtraction(target: 'schedule');
     if (extraction == null) return false;
-    widget.onScheduleHtml?.call(_withMainFrameReadiness(extraction), term);
-    _capturePendingTarget = null;
-    _captureSettled = true;
-    await _closeCapturePage();
-    return true;
-  }
-
-  Future<bool> _captureNotices() async {
-    _lastMainFrameReadiness = await _waitForMainFrameContent(
-      target: 'notices',
-      mode: 'load',
-    );
-    final extraction = await _runExtraction(target: 'notices');
-    if (extraction == null) return false;
-    await widget.onNoticesHtml?.call(_withMainFrameReadiness(extraction));
+    if (!identical(_request, request)) return false;
+    request?.onScheduleHtml?.call(_withMainFrameReadiness(extraction), term);
     _capturePendingTarget = null;
     _captureSettled = true;
     await _closeCapturePage();
@@ -1179,9 +1410,12 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
   }
 
   Future<bool> _captureFunctionContent() async {
+    final request = _request;
     final extraction = await _runExtraction(target: 'function');
     if (extraction == null) return false;
-    await widget.onFunctionHtml?.call(extraction.html);
+    if (!identical(_request, request)) return false;
+    await request?.onFunctionHtml?.call(extraction.html);
+    if (!identical(_request, request)) return false;
     _capturePendingTarget = null;
     _captureSettled = true;
     await _closeCapturePage();
@@ -1256,44 +1490,44 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
   }
 
   /// 功能页 → 就绪等待/提取的目标名（导出与抓取同口径）。
-  /// 只有这两个功能页有原生抓取与结构核对需求，其余返回 null
-  /// （导出时只导航不等待）。
+  /// 只有课表页有原生抓取与结构核对需求，其余返回 null
+  /// （导出时只导航不等待）。原通知目标随原生通知功能删除
+  /// 一并移除（第 10 轮）。
   String? _captureTargetForFunction(PortalFunction function) {
     if (function.name == '履修登録状況照会') return 'schedule';
-    if (function.name == '新着掲示') return 'notices';
     return null;
   }
 
-  /// 「ページ構造を書き出す」：保存脱敏快照为本地 JSON 并把
-  /// 路径告知用户（同时可整段复制）。仅调试模式
-  /// （enableStructureExport）下可达。
-  ///
-  /// 第 8 轮改法：exportTargets 非空时，先逐个把目标功能页按
-  /// 抓取同路导航进 main-frame 并等内容就绪，再逐个快照保存
-  /// （文件名带目标后缀）。第 7 轮只拍当前页，用户从原生页进来
-  /// 时门户页停在首页，导出的只有 portlet 外壳加一个空白
-  /// iframe——2026-12-16 真机就是这样导错了一次。就绪等不到
-  /// 也照常快照：空白 iframe 本身就是诊断证据，不静默丢弃。
-  Future<void> _exportPageStructure() async {
-    final controller = _controller;
-    if (controller == null) {
-      _showMessage('ページ構造を保存できませんでした');
-      return;
-    }
+  /// 「ページ構造を書き出す」（第 10 轮一步直达）：作为后台
+  /// 请求在唯一实例上跑——逐个把目标功能页按抓取同路导航进
+  /// main-frame 并等内容就绪，再逐个快照保存，结果经
+  /// [PortalSessionRequest.onExported] 交回 main 在原生页上
+  /// 展示。旧实现是「先 push 可见门户页、再点 AppBar 图标」
+  /// 的两段式，真机上点导出只跳进门户页、文件根本没生成。
+  /// 导航/就绪失败不中止导出：当时的页面状态本身就是诊断
+  /// 证据，照常快照保存。
+  Future<void> _runStructureExport() async {
+    final request = _request;
+    if (request == null) return;
+    final results = <PortalStructureExportResult>[];
     try {
       const exporter = DomSnapshotExporter();
-      final saved = <({String label, File file, DomSnapshot snapshot})>[];
-      if (widget.exportTargets.isEmpty) {
+      if (request.exportTargets.isEmpty) {
         final snapshot = await _snapshotCurrentPage();
         final file = await exporter.save(snapshot);
-        saved.add((label: '', file: file, snapshot: snapshot));
+        results.add(
+          PortalStructureExportResult(
+            label: '',
+            filePath: file.path,
+            frameCount: snapshot.frameCount,
+            json: snapshot.toExportJsonString(),
+          ),
+        );
       } else {
-        for (final function in widget.exportTargets) {
+        for (final function in request.exportTargets) {
           try {
             await PortalDeepLinker().open(function, this);
           } on Exception {
-            // 导航失败不中止导出：就绪等待与快照会把当时的
-            // 页面状态原样记录下来。
             _logDiagnostic(
               'export navigation failed function=${function.name}',
               url: _currentUrl,
@@ -1304,11 +1538,15 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
             await _waitForMainFrameContent(target: target, mode: 'load');
           }
           final snapshot = await _snapshotCurrentPage();
-          final file = await exporter.save(
-            snapshot,
-            label: target ?? 'page',
+          final file = await exporter.save(snapshot, label: target ?? 'page');
+          results.add(
+            PortalStructureExportResult(
+              label: function.name,
+              filePath: file.path,
+              frameCount: snapshot.frameCount,
+              json: snapshot.toExportJsonString(),
+            ),
           );
-          saved.add((label: function.name, file: file, snapshot: snapshot));
           _logDiagnostic(
             'structure snapshot saved function=${function.name} '
             'frames=${snapshot.frameCount}',
@@ -1316,46 +1554,12 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
           );
         }
       }
-      if (!mounted) return;
-      final summary = saved
-          .map(
-            (entry) =>
-                '${entry.label.isEmpty ? '' : '${entry.label}\n'}'
-                '保存しました\n${entry.file.path}\n'
-                'フレーム数：${entry.snapshot.frameCount}',
-          )
-          .join('\n\n');
-      await showDialog<void>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('ページ構造を書き出す'),
-          content: Text(summary),
-          actions: [
-            TextButton(
-              onPressed: () {
-                Clipboard.setData(
-                  ClipboardData(
-                    text: saved
-                        .map((entry) => entry.snapshot.toExportJsonString())
-                        .join('\n'),
-                  ),
-                );
-                Navigator.of(dialogContext).pop();
-                _showMessage('ページ構造をコピーしました');
-              },
-              child: const Text('コピー'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('閉じる'),
-            ),
-          ],
-        ),
-      );
     } on Exception {
       _logDiagnostic('structure snapshot failed', url: _currentUrl);
-      _showMessage('ページ構造を保存できませんでした');
     }
+    if (!identical(_request, request)) return;
+    request.onExported?.call(results);
+    _completeRequest();
   }
 
   Future<bool?> _selectCurrentTerm(AcademicTerm term) async {
@@ -1366,8 +1570,9 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     }
     final CallAsyncJavaScriptResult? result;
     try {
-      result = await controller.callAsyncJavaScript(
-      functionBody: r'''
+      result = await controller
+          .callAsyncJavaScript(
+            functionBody: r'''
         const normalize = (value) =>
           String(value || '').replace(/\s+/g, '').replace(/　/g, '');
         const targetTerm = target === 'first' ? '前期' : '後期';
@@ -1489,10 +1694,11 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
         }
         return {ok: true, clicked: true};
       ''',
-      arguments: {'target': term == AcademicTerm.first ? 'first' : 'second'},
-      // Dart 侧 10 秒兜底（第 8 轮）：页面导航销毁脚本上下文时
-      // Future 可能永不完成，按脚本失败处理（下方口径不变）。
-      ).timeout(const Duration(seconds: 10));
+            arguments: {'target': term == AcademicTerm.first ? 'first' : 'second'},
+            // Dart 侧 10 秒兜底（第 8 轮）：页面导航销毁脚本上下文时
+            // Future 可能永不完成，按脚本失败处理（下方口径不变）。
+          )
+          .timeout(const Duration(seconds: 10));
     } on Exception {
       _logDiagnostic(
         'term selection script exception; capturing visible table',
@@ -1505,7 +1711,7 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     // 旧实现直接 return null 让整条抓取静默作废。改为记录日志后
     // 继续抓取（按未切换处理，不要求刷新），页面到底显示哪学期
     // 由探针的学期判定与解析器把关；只有 controller 已消失
-    // （页面销毁）才返回 null 中止。
+    // （控件换代重建）才返回 null 中止。
     if (result?.error != null || result?.value is! Map) {
       _logDiagnostic(
         'term selection script failed; capturing visible table',
@@ -1537,9 +1743,19 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     final completer = Completer<void>();
     _sectionLoadCompleter = completer;
     try {
-      await controller.loadUrl(
-        urlRequest: URLRequest(url: WebUri(portalSectionUrl(tabId))),
-      );
+      // 先在门户外壳内点原生菜单（第 10 轮）：栏目切换优先点
+      // 壳页自己的菜单元素，导航由门户自己的链接/表单提交
+      // 完成（保留 POST 与 flow 状态），不再拦截后改用
+      // loadUrl 发 GET。菜单元素找不到（壳页结构变化）时才
+      // 退回门户公布的栏目地址 portalSectionUrl——那是门户
+      // 自己链接的目标、不是拼造的深链，旧实现已验证可达。
+      final sectionName = portalSectionNameForTab(tabId);
+      final clicked = sectionName != null && await clickChild(sectionName);
+      if (!clicked) {
+        await controller.loadUrl(
+          urlRequest: URLRequest(url: WebUri(portalSectionUrl(tabId))),
+        );
+      }
       await completer.future.timeout(const Duration(seconds: 20));
     } finally {
       if (identical(_sectionLoadCompleter, completer)) {
@@ -1676,7 +1892,9 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
 
   void _showMessage(String message) {
     if (!mounted) return;
-    if (widget.backgroundSession) {
+    if (_backgroundSession || _request == null) {
+      // 后台请求/常驻待命时不弹 snackbar（宿主页停靠在屏幕
+      // 外，弹了也看不见），只留日志。
       _logDiagnostic('background message: $message', url: _currentUrl);
       return;
     }
@@ -1687,14 +1905,9 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
 
   @override
   void dispose() {
+    widget.sessionController._detach(this);
     _releaseLoginLock();
     _backgroundSessionTimeout?.cancel();
-    _backgroundSessionFinished = true;
-    final headlessWebView = _headlessWebView;
-    _headlessWebView = null;
-    if (headlessWebView != null) {
-      unawaited(headlessWebView.dispose());
-    }
     _controller?.removeJavaScriptHandler(
       handlerName: 'portalCredentialsSubmitted',
     );

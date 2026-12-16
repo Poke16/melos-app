@@ -13,6 +13,13 @@
 - 控件只用 Flutter Material 3 原生组件，如 AppBar、Card、NavigationBar、Chip、Badge、ListTile、SegmentedButton，不许引入第三方 UI 套件。
 - 不许手写原生组件已有同类控件，如自绘按钮、列表行、导航栏。
 
+## 门户 WebView 架构（第 10 轮定版，不许回退）
+- 全 app 只有一个常驻 InAppWebView（PortalWebViewPage 宿主页挂根覆盖层，进程期不销毁；停靠=1280×800 移出屏幕 + IgnorePointer）。禁止再按页面/按任务新建 WebView，禁止 headless（Windows 上 headless 不能转可见），禁止 0×0 与用 Offstage 包 WebView 本体。
+- 所有门户交互经 PortalSessionController 串行成 PortalSessionRequest；后台任务另经 BackgroundTaskScheduler 单槽。可见功能页=前台独占，先协作式抢占在跑的抓取（token.cancel，不许 stopLoading 硬中断）。
+- 登录判定以会话指标（残り約N分/ログアウト）优先于登录表单：壳页已登录时表单与指标同页共存，见表单不等于未登录，禁止无条件提交凭据。
+- 导航走门户外壳内原生菜单点击（日文栏目名/子目标名精确匹配），不拼深链 URL；loadUrl 只作菜单点不到时的栏目地址兜底。
+- 原生通知功能已删除（2026-12-16 裴哥拍板），不许恢复原生通知页/抓取/解析器；门户原「新着掲示」只作普通只读功能。
+
 ## 界面与数据
 - 默认日文界面；三语文案集中放在示例文案表里切换，不要把文案散落在各页硬编码。
 - 课程名、时限、教室、老师分行展示，绝不挤在一行。

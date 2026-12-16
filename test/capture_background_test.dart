@@ -13,11 +13,14 @@ import 'package:melos_app/widgets/portal_web_view.dart';
 ///    状态停在「読み取り中…」；
 /// 2) 抓取进行中原生页切换不把状态打成 interrupted；
 /// 3) 进行中重复点读取不叠加（状态保持进行中、不报错）。
-/// 第 9 轮再补终态缺口：本测试环境（Linux）没有 headless
-/// WebView，后台会话会立刻结束——第 8 轮口径下这种「抓取
+/// 第 9 轮再补终态缺口：本测试环境（Linux）没有 WebView
+/// 实现，后台会话会立刻结束——第 8 轮口径下这种「抓取
 /// 还没开始会话就结束」的路径没有补报，状态会永远停在
 /// 「読み取り中」。现在应落四态小字「ページを取得できませんでした」
 /// 终态，且闸门放行后能再次发起读取。
+/// 第 10 轮适配单实例：抓取载体是唯一常驻实例上的后台
+/// 请求；断言从「没有 PortalWebViewPage 被推出」改为「全
+/// 树恰好一个常驻实例」（停靠在屏幕外，不随抓取增减）。
 class MemoryCredentialStore implements CredentialStore {
   MemoryCredentialStore({this.saved});
 
@@ -80,9 +83,10 @@ void main() {
     await tester.tap(find.text('ポータルの時間割を読み取る'));
     await tester.pump();
 
-    // 状态进入进行中；没有可见门户页被推出（抓取在后台会话）。
+    // 状态进入进行中；抓取在唯一常驻实例的后台请求里跑，
+    // 不新开页面/实例：全树恰好一个 PortalWebViewPage。
     expect(find.textContaining('読み取り中'), findsOneWidget);
-    expect(find.byType(PortalWebViewPage, skipOffstage: true), findsNothing);
+    expect(find.byType(PortalWebViewPage, skipOffstage: true), findsOneWidget);
 
     // 进行中再点一次：不叠加、不报错，状态不变。
     await tester.tap(find.text('ポータルの時間割を読み取る'));
@@ -98,7 +102,7 @@ void main() {
     expect(find.textContaining('interrupted'), findsNothing);
 
     // 原生页切换不改写已落定的终态。
-    await tapNav(tester, 'お知らせ');
+    await tapNav(tester, 'すべて');
     await tapNav(tester, '時間割');
     expect(find.textContaining('ページを取得できませんでした'), findsOneWidget);
     expect(find.textContaining('interrupted'), findsNothing);
@@ -119,7 +123,9 @@ void main() {
     await tapNav(tester, '時間割');
     expect(find.text('ページ構造を書き出す'), findsOneWidget);
 
-    await tapNav(tester, 'お知らせ');
+    // 第 10 轮：原生通知页已删除，导出入口只剩時間割页与
+    // マイページ（点一次即在唯一实例上跑完，不再两段式）。
+    await tapNav(tester, 'マイページ');
     expect(find.text('ページ構造を書き出す'), findsOneWidget);
   });
 }

@@ -24,6 +24,24 @@ void main() {
     },
   );
 
+  // 第 10 轮：栏目切换先在门户外壳内按栏目名点原生菜单。
+  // portalSectionNameForTab 必须给出日文栏目名（门户菜单是
+  // 日文的）；同时钉死课表深链的子目标是日文
+  // 「履修登録状況照会」——全链路没有任何英文 'timetable'
+  // 关键字匹配（Gemini 曾怀疑英文关键字对日文菜单永远落
+  // 空，代码核查结论是不成立，见 FIX-ROUND10 报告）。
+  test('section names for in-shell menu clicks are the Japanese labels', () {
+    expect(portalSectionNameForTab('rs'), '履修');
+    expect(portalSectionNameForTab('gk'), '学生情報');
+    expect(portalSectionNameForTab('unknown-tab'), isNull);
+    final schedule = portalFunctions.firstWhere(
+      (f) => f.name == '履修登録状況照会',
+    );
+    expect(schedule.tabId, 'rs');
+    expect(schedule.childTarget, '履修登録状況照会');
+    expect(schedule.childTarget, isNot(contains('timetable')));
+  });
+
   test('功能总数与映射表一致（36 条）', () {
     expect(portalFunctions.length, 36);
   });

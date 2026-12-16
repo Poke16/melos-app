@@ -13,8 +13,6 @@ void main() {
 
   Widget app({
     List<CourseEntry>? courses,
-    List<PortalNotice>? notices,
-    String? noticesError,
     PortalContent? functionContent,
     String? functionError,
     String? scheduleError,
@@ -27,8 +25,6 @@ void main() {
         now: DateTime(2026, 12, 14, 8, 0),
         enableStartupSilentLogin: false,
         initialCourses: courses,
-        initialNotices: notices,
-        initialNoticesError: noticesError,
         initialFunctionContent: functionContent,
         initialFunctionError: functionError,
         initialScheduleError: scheduleError,
@@ -47,45 +43,11 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  const sampleNotices = [
-    PortalNotice(title: '休講のお知らせ', date: '12/14', summary: '1限が休講です。'),
-    PortalNotice(title: '補講のお知らせ', date: '12/15', summary: '補講があります。'),
-  ];
   const sampleContent = PortalContent(
     headings: ['履修登録状況'],
     paragraphs: ['登録済みの科目を確認できます。'],
     tables: [],
   );
-
-  group('通知页', () {
-    testWidgets('有缓存+错误：显示横幅与旧数据', (tester) async {
-      await tester.pumpWidget(
-        app(notices: sampleNotices, noticesError: '読み取れませんでした。'),
-      );
-      await tester.pumpAndSettle();
-      await tapNav(tester, 'お知らせ');
-      expect(find.text(staleJa, skipOffstage: true), findsOneWidget);
-      expect(find.text('休講のお知らせ', skipOffstage: true), findsOneWidget);
-      expect(find.text('補講のお知らせ', skipOffstage: true), findsOneWidget);
-    });
-
-    testWidgets('无缓存+错误：显示错误态、无横幅', (tester) async {
-      await tester.pumpWidget(app(noticesError: '読み取れませんでした。'));
-      await tester.pumpAndSettle();
-      await tapNav(tester, 'お知らせ');
-      expect(find.text(staleJa, skipOffstage: true), findsNothing);
-      expect(find.text('読み取れませんでした。', skipOffstage: true), findsOneWidget);
-      expect(find.text('休講のお知らせ', skipOffstage: true), findsNothing);
-    });
-
-    testWidgets('无错误：不显示横幅', (tester) async {
-      await tester.pumpWidget(app(notices: sampleNotices));
-      await tester.pumpAndSettle();
-      await tapNav(tester, 'お知らせ');
-      expect(find.text(staleJa, skipOffstage: true), findsNothing);
-      expect(find.text('休講のお知らせ', skipOffstage: true), findsOneWidget);
-    });
-  });
 
   group('课表页', () {
     const mondayCourses = [
@@ -117,18 +79,16 @@ void main() {
       expect(find.text('読み取れませんでした。', skipOffstage: true), findsOneWidget);
     });
 
-    testWidgets('单页失败不连带通知页', (tester) async {
+    testWidgets('单页失败不连带其他页（原通知页版，第 10 轮改验功能页）', (
+      tester,
+    ) async {
       await tester.pumpWidget(
-        app(
-          courses: mondayCourses,
-          notices: sampleNotices,
-          scheduleError: '読み取れませんでした。',
-        ),
+        app(courses: mondayCourses, scheduleError: '読み取れませんでした。'),
       );
       await tester.pumpAndSettle();
-      await tapNav(tester, 'お知らせ');
+      await tapNav(tester, 'すべて');
       expect(find.text(staleJa, skipOffstage: true), findsNothing);
-      expect(find.text('休講のお知らせ', skipOffstage: true), findsOneWidget);
+      expect(find.text('読み取れませんでした。', skipOffstage: true), findsNothing);
     });
   });
 

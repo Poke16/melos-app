@@ -91,10 +91,19 @@ PortalPageState portalPageStateFromIndicators({
   required bool hasActiveSession,
   bool isMainPage = false,
 }) {
+  // 会话指标优先于登录表单（第 10 轮修正）：门户壳页在已登录
+  // 状态下也会同时渲染登录 portlet 的表单（顶层文档里带
+  // userName+password 的 form 与「残り約N分」「ログアウト」
+  // 指标同页共存），旧顺序把登录表单放第一位，于是每个新
+  // 页面都被判 login、页内重跑一遍凭据提交——真机看到的
+  // 「每页重登」就是这么来的（诊断报告症状 4 已查实 cookie
+  // 本身在插件层共享，问题纯在判定优先级）。已有会话指标
+  // 时直接判已登录，禁止再提交凭据；只有确实停在没有任何
+  // 会话指标的登录页时才判 login 走自动登录。
+  if (hasActiveSession) return PortalPageState.authenticated;
   if (hasLoginForm) return PortalPageState.login;
   if (isMainPage) return PortalPageState.authenticated;
   if (isAuthenticating) return PortalPageState.authenticating;
-  if (hasActiveSession) return PortalPageState.authenticated;
   return PortalPageState.unknown;
 }
 

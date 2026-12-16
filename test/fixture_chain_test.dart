@@ -5,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:melos_app/models/capture_diagnostics.dart';
 import 'package:melos_app/models/course_schedule_parser.dart';
 import 'package:melos_app/models/dom_snapshot.dart';
-import 'package:melos_app/models/portal_content_parser.dart';
 import 'package:melos_app/models/week_grid.dart';
 
 import 'fixture_dom_simulator.dart';
@@ -143,8 +142,9 @@ void main() {
         final schedule = const CourseScheduleParser().parseSchedule(html);
         expect(schedule.courses, isNotEmpty);
       } else {
-        final notices = const PortalNoticeParser().parse(html);
-        expect(notices, isNotEmpty);
+        // 原生通知解析器已随原生通知功能删除（第 10 轮）：
+        // 通知夹具只验提取层产物非空（命中容器数已在上方断言）。
+        expect(html, isNotEmpty);
       }
     }
 
@@ -155,7 +155,7 @@ void main() {
       );
     });
 
-    test('真机通知夹具：提取 → 解析产出条目', () {
+    test('真机通知夹具：提取产出非空（原生通知解析已删）', () {
       realFixtureChain(fileName: 'portal_notices_real.json', target: 'notices');
     });
   });

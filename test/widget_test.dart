@@ -83,27 +83,7 @@ void main() {
     expect(find.text('外部サイト'), findsOneWidget);
   });
 
-  testWidgets(
-    'authenticated notices page has a real read action and no samples',
-    (tester) async {
-      await tester.pumpWidget(
-        MelosApp(
-          credentialStore: MemoryCredentialStore.withSavedCredentials(),
-          rememberPasswordStore: RememberPasswordStore(MemorySecureValueStore()),
-          enableStartupSilentLogin: false,
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('お知らせ').last);
-      await tester.pumpAndSettle();
-
-      expect(find.text('ポータルのお知らせを読み込む'), findsOneWidget);
-      expect(find.text('お知らせはまだ読み込まれていません。'), findsOneWidget);
-      expect(find.textContaining('サンプル'), findsNothing);
-    },
-  );
-
-  testWidgets('home has no sample timetable or notice data', (tester) async {
+  testWidgets('home has no sample timetable data', (tester) async {
     await tester.pumpWidget(
       MelosApp(
         credentialStore: MemoryCredentialStore.withSavedCredentials(),
@@ -115,7 +95,8 @@ void main() {
 
     expect(find.text('架空サンプル科目 A'), findsNothing);
     expect(find.text('【サンプル】午後の授業は教室変更です。'), findsNothing);
-    expect(find.text('お知らせはまだ読み込まれていません。'), findsOneWidget);
+    // 原生通知功能已删除（第 10 轮）：首页不再有通知卡片。
+    expect(find.text('お知らせはまだ読み込まれていません。'), findsNothing);
   });
 
   testWidgets(

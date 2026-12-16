@@ -8,14 +8,13 @@ import 'package:melos_app/services/portal_auth.dart';
 
 /// 第 6 轮：抓取可观测性的渲染层断言。
 /// ① 课表未取得时，首页「次の授業」卡片不许断言「今日は授業がありません」；
-/// ② 课表/通知页的空态附近要留下上次抓取的成败、条数与失败原因小字。
+/// ② 课表页的空态附近要留下上次抓取的成败、条数与失败原因小字。
+/// 第 10 轮：原生通知页已删除，通知组断言一并移除；失败小字
+/// 改为四态文案 + 用户可读原因（不再只有原因代码）。
 void main() {
   final failedAt = DateTime(2026, 12, 15, 16, 5);
 
-  Widget app({
-    CaptureStatus? scheduleStatus,
-    CaptureStatus? noticesStatus,
-  }) {
+  Widget app({CaptureStatus? scheduleStatus}) {
     return MaterialApp(
       home: MelosApp(
         credentialStore: MemoryCredentialStore.withSavedCredentials(),
@@ -24,7 +23,6 @@ void main() {
         now: DateTime(2026, 12, 15, 10, 0),
         enableStartupSilentLogin: false,
         initialScheduleCaptureStatus: scheduleStatus,
-        initialNoticesCaptureStatus: noticesStatus,
       ),
     );
   }
@@ -63,21 +61,25 @@ void main() {
   });
 
   group('抓取状态小字', () {
-    testWidgets('课表页：失败原因原样显示', (tester) async {
+    testWidgets('课表页：失败显示四态文案加可读原因（第 10 轮）', (tester) async {
       await tester.pumpWidget(
         app(
           scheduleStatus: CaptureStatus(
             phase: CapturePhase.failed,
             failureReason: 'navigation_not_arrived+target_table_timeout',
             updatedAt: failedAt,
+            outcome: CaptureOutcome.pageNotCaptured,
           ),
         ),
       );
       await tester.pumpAndSettle();
       await tapNav(tester, '時間割');
+      // 第 10 轮前这里只有一串原因代码
+      // （navigation_not_arrived+target_table_timeout），断点
+      // 在哪一段用户看不出来；现在是四态结论 + 可读原因。
       expect(
         find.text(
-          '前回の読み取り：失敗（navigation_not_arrived+target_table_timeout）・12/15 16:05',
+          '前回の読み取り：ページを取得できませんでした（メニューを開けませんでした）・12/15 16:05',
           skipOffstage: true,
         ),
         findsOneWidget,
@@ -114,44 +116,6 @@ void main() {
       expect(find.textContaining('前回の読み取り', skipOffstage: true), findsNothing);
     });
 
-    testWidgets('通知页：失败原因原样显示', (tester) async {
-      await tester.pumpWidget(
-        app(
-          noticesStatus: CaptureStatus(
-            phase: CapturePhase.failed,
-            failureReason: 'target_table_timeout',
-            updatedAt: failedAt,
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tapNav(tester, 'お知らせ');
-      expect(
-        find.text(
-          '前回の読み取り：失敗（target_table_timeout）・12/15 16:05',
-          skipOffstage: true,
-        ),
-        findsOneWidget,
-      );
-      expect(
-        find.text('お知らせはまだ読み込まれていません。', skipOffstage: true),
-        findsOneWidget,
-      );
-    });
-
-    testWidgets('通知页：进行中显示读取中', (tester) async {
-      await tester.pumpWidget(
-        app(
-          noticesStatus: CaptureStatus(
-            phase: CapturePhase.running,
-            updatedAt: failedAt,
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tapNav(tester, 'お知らせ');
-      expect(find.text('読み取り中…', skipOffstage: true), findsOneWidget);
-    });
   });
 
   group('第 7 轮四态小字', () {
@@ -222,26 +186,6 @@ void main() {
       expect(
         find.text(
           '前回の読み取り：対象の表が見つかりませんでした・12/15 16:05',
-          skipOffstage: true,
-        ),
-        findsOneWidget,
-      );
-    });
-
-    testWidgets('通知页：parsedEmpty 显示表在但读不出文案', (tester) async {
-      await tester.pumpWidget(
-        app(
-          noticesStatus: failedWith(
-            CaptureOutcome.parsedEmpty,
-            emptyKind: ParsedEmptyKind.parserProducedNothing,
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tapNav(tester, 'お知らせ');
-      expect(
-        find.text(
-          '前回の読み取り：表はありましたがデータを読み取れませんでした・12/15 16:05',
           skipOffstage: true,
         ),
         findsOneWidget,

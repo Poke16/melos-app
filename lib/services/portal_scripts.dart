@@ -264,9 +264,15 @@ for (const table of frame.hits) fragments.push(table.outerHTML);
 // 兜底 HTML（第 7 轮已验证行为）：命中时片段即产物；未命中
 // 时回全部有效帧文档的整页 HTML 交解析器做最后判定，诊断
 // 的 hitContainerCount=0 保证态 2 不被兜底掩盖。
+// 例外（第 10 轮）：target=function 未命中时禁止整页兜底——
+// 整页 HTML 含门户壳的全部内联脚本，旧兜底正是「出欠状況
+// 参照」把 JS 源码铺满屏的产物来源（诊断症状 5）；未命中
+// 直接回空，Dart 侧落 capture_empty 的明确失败态。
 const html =
 fragments.length > 0
 ? fragments.join('\n')
+: TARGET === 'function'
+? ''
 : usable
 .map((frame) =>
 frame.doc.documentElement

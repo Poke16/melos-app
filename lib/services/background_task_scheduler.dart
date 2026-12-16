@@ -264,10 +264,26 @@ class BackgroundTaskScheduler {
   }
 
   /// 渲染进程退出：在跑任务以 [CancelReason.renderProcessGone]
-  /// 取消，快速失败不等超时。排队任务不受影响（新任务的
-  /// WebView 是另建的）。
+  /// 取消，快速失败不等超时。排队任务不受影响（第 10 轮起
+  /// 唯一实例由宿主页在进程退出后串行重建）。
   void notifyRenderProcessGone() {
     _running?.token.cancel(reason: CancelReason.renderProcessGone);
+  }
+
+  /// 前台独占抢占（第 10 轮）：用户打开可见门户页时，若在跑
+  /// 的是可抢占的后台抓取（backgroundFetch），取消它的令牌
+  /// 让它以 WebViewTaskCancelledException 收尾（不记失败、
+  /// 保持数据，关页后由 main 补发），可见页随即独占唯一
+  /// WebView 实例。在跑的不是抓取时不动，返回是否抢占成功。
+  bool cancelRunningBackgroundFetch() {
+    final running = _running;
+    if (running == null ||
+        !running.preemptible ||
+        running.priority != BackgroundTaskPriority.backgroundFetch) {
+      return false;
+    }
+    running.token.cancel(reason: CancelReason.preempted);
+    return true;
   }
 
   void _enqueue(_ScheduledTask task) {

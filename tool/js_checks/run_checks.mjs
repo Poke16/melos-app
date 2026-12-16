@@ -419,6 +419,32 @@ async function scenarioExtractionSessionTimeout() {
   check('无密码框时不冒充登录页', result.hasPasswordInput === false);
 }
 
+async function scenarioExtractionFunctionNoFallback() {
+  console.log('X6 提取：function 未命中禁止整页兜底（第 10 轮）');
+  // 页面只有内联脚本与普通 div、没有任何表格：function 目标
+  // 零命中。旧实现会把整页 outerHTML（含脚本源码）当正文回
+  // 传——真机出欠页铺满 JS 源码的产物来源；新实现回空串，
+  // Dart 侧落 capture_empty 明确失败态。
+  const window = makeWindow(
+    '<html><body><div class="portlet">出欠状況参照</div>' +
+      '<script>function doPage(){ return 1; }</script></body></html>',
+  );
+  const result = await runExtraction(window, {
+    target: 'function',
+    timeoutMs: 400,
+  });
+  check('零命中', result.hitContainerCount === 0);
+  check('html 为空（不回整页兜底）', result.html === '',
+    `html.length=${(result.html || '').length}`);
+  // 对照：同一页用 schedule 目标仍保留整页兜底（第 7 轮已
+  // 验证行为不回退，兜底只对 function 关闭）。
+  const scheduleResult = await runExtraction(window, {
+    target: 'schedule',
+    timeoutMs: 400,
+  });
+  check('schedule 目标仍回整页兜底', (scheduleResult.html || '').length > 0);
+}
+
 async function scenarioMainFrameWait() {
   const server = http.createServer((req, res) => {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -900,6 +926,7 @@ await scenarioExtractionBlankShell();
 await scenarioExtractionPasswordFallback();
 await scenarioExtractionUtf8Bytes();
 await scenarioExtractionSessionTimeout();
+await scenarioExtractionFunctionNoFallback();
 await scenarioSnapshotSanitize();
 await scenarioSnapshotFrames();
 await scenarioMainFrameWait();

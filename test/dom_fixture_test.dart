@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:melos_app/models/course_schedule_parser.dart';
 import 'package:melos_app/models/dom_snapshot.dart';
-import 'package:melos_app/models/portal_content_parser.dart';
 import 'package:melos_app/models/week_grid.dart';
 
 /// 第 7 轮：DOM 夹具回归框架。
@@ -46,15 +45,8 @@ void main() {
           (decoded['expectations'] as Map?)?.cast<String, dynamic>() ??
           const <String, dynamic>{};
 
-      final noticesMin = expectations['noticesMin'];
-      if (noticesMin is int) {
-        final notices = const PortalNoticeParser().parse(html);
-        expect(
-          notices.length,
-          greaterThanOrEqualTo(noticesMin),
-          reason: '通知解析条数低于夹具期望：${file.path}',
-        );
-      }
+      // 原生通知解析器已随原生通知功能删除（第 10 轮）：
+      // 夹具里的 noticesMin 期望不再断言，仅保留快照/课表侧。
       final scheduleMin = expectations['scheduleMin'];
       if (scheduleMin is int) {
         final term = switch (expectations['scheduleTerm']) {

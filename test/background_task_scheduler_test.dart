@@ -67,6 +67,57 @@ void main() {
       expect(scheduler.isBusy, isFalse);
     });
 
+    test('前台独占抢占（第 10 轮）：cancelRunningBackgroundFetch 只取消在跑的抓取', () async {
+      final scheduler = BackgroundTaskScheduler();
+      // 空闲时无动作。
+      expect(scheduler.cancelRunningBackgroundFetch(), isFalse);
+
+      final fetchStarted = Completer<void>();
+      final fetch = scheduler.schedule<String>(
+        priority: BackgroundTaskPriority.backgroundFetch,
+        preemptible: true,
+        dedupeKey: 'fetch_schedule',
+        action: (token) async {
+          fetchStarted.complete();
+          await token.onCancelled;
+          throw WebViewTaskCancelledException(token.cancelReason!);
+        },
+      );
+      await fetchStarted.future;
+      expect(scheduler.cancelRunningBackgroundFetch(), isTrue);
+      await expectLater(
+        fetch,
+        throwsA(
+          isA<WebViewTaskCancelledException>().having(
+            (e) => e.reason,
+            'reason',
+            CancelReason.preempted,
+          ),
+        ),
+      );
+      expect(scheduler.isBusy, isFalse);
+    });
+
+    test('前台独占抢占不误伤不可抢占的续期/导出任务', () async {
+      final scheduler = BackgroundTaskScheduler();
+      final loginStarted = Completer<void>();
+      final releaseLogin = Completer<void>();
+      final login = scheduler.schedule<String>(
+        priority: BackgroundTaskPriority.silentLogin,
+        preemptible: false,
+        dedupeKey: 'silentLogin',
+        action: (_) async {
+          loginStarted.complete();
+          await releaseLogin.future;
+          return 'logged-in';
+        },
+      );
+      await loginStarted.future;
+      expect(scheduler.cancelRunningBackgroundFetch(), isFalse);
+      releaseLogin.complete();
+      expect(await login, 'logged-in');
+    });
+
     test('不可抢占任务在跑时，高优先级也只能排队', () async {
       final scheduler = BackgroundTaskScheduler();
       final gate = Completer<void>();
