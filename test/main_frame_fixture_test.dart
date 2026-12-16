@@ -129,6 +129,8 @@ void main() {
         'elapsedMs': 800,
         'framePath': 'top/iframe[0]',
         'frameUrl': 'https://melos-s.nagoya-ku.ac.jp/campusweb/campussquare.do',
+        'pageTerm': 'second',
+        'termAtStart': 'first',
         'frames': [
           {
             'path': 'top/iframe[0]',
@@ -145,6 +147,9 @@ void main() {
       expect(readiness.ready, isTrue);
       expect(readiness.finishReason, 'ready');
       expect(readiness.framePath, 'top/iframe[0]');
+      // 第 9 轮：等待前后学期随结论留存，切换是否生效可核对。
+      expect(readiness.termAtStart, 'first');
+      expect(readiness.pageTerm, 'second');
       expect(readiness.frames.single.hitCount, 1);
     });
 

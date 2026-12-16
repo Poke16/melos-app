@@ -5,16 +5,19 @@ import 'package:melos_app/main.dart';
 import 'package:melos_app/services/portal_auth.dart';
 import 'package:melos_app/widgets/portal_web_view.dart';
 
-/// 第 8 轮：抓取改走后台会话的回归。
+/// 第 8/9 轮：抓取走后台会话、状态必有终态的回归。
 ///
 /// 1.4.8 真机：抓取寄生在可见门户页路由上，路由 pop 守护把
-/// 进行中的抓取落成 interrupted。这里钉死新口径：
+/// 进行中的抓取落成 interrupted。第 8 轮钉死新口径：
 /// 1) 点「読み取る」后不推出可见门户页，抓取在后台会话里跑，
 ///    状态停在「読み取り中…」；
-/// 2) 抓取进行中打开又关掉任意可见门户页，状态不被打成
-///    interrupted；
-/// 3) 进行中重复点读取不叠加（状态保持进行中、不报错）；
-/// 4) 「ページ構造を書き出す」入口在原生時間割/お知らせ页在位。
+/// 2) 抓取进行中原生页切换不把状态打成 interrupted；
+/// 3) 进行中重复点读取不叠加（状态保持进行中、不报错）。
+/// 第 9 轮再补终态缺口：本测试环境（Linux）没有 headless
+/// WebView，后台会话会立刻结束——第 8 轮口径下这种「抓取
+/// 还没开始会话就结束」的路径没有补报，状态会永远停在
+/// 「読み取り中」。现在应落四态小字「ページを取得できませんでした」
+/// 终态，且闸门放行后能再次发起读取。
 class MemoryCredentialStore implements CredentialStore {
   MemoryCredentialStore({this.saved});
 
@@ -68,7 +71,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('読み取るは後台セッションで走り、原生ページ切替でも interrupted にならない', (
+  testWidgets('読み取るは後台セッションで走り、会話終了時は終態に落ちる', (
     tester,
   ) async {
     await pumpApp(tester);
@@ -86,16 +89,27 @@ void main() {
     await tester.pump();
     expect(find.textContaining('読み取り中'), findsOneWidget);
 
-    // 原生ページを切り替えて戻っても状態は進行中のまま、
-    // interrupted はどこにも出ない。
-    // 注：可視ポータルページの開閉そのものはテストホストに
-    // WebView プラットフォーム実装が無く widget テストでは
-    // 再現できない。interrupted の書き手だったルート pop 守護は
-    // 第 8 轮で削除済み（構造的な保証）であり、ここでは後台隔離と
-    // 原生側の状態不変を釘付ける。
+    // 本环境无 headless WebView，会话随即结束：第 9 轮补报后
+    // 状态落失败终态，不再永远停在「読み取り中」；
+    // interrupted 全程不出现。
+    await tester.pumpAndSettle();
+    expect(find.textContaining('読み取り中'), findsNothing);
+    expect(find.textContaining('ページを取得できませんでした'), findsOneWidget);
+    expect(find.textContaining('interrupted'), findsNothing);
+
+    // 原生页切换不改写已落定的终态。
     await tapNav(tester, 'お知らせ');
     await tapNav(tester, '時間割');
+    expect(find.textContaining('ページを取得できませんでした'), findsOneWidget);
+    expect(find.textContaining('interrupted'), findsNothing);
+
+    // 闸门已放行、防重复已解除：再次点读取能重新发起
+    // （状态回到进行中），会话结束后再次落同一终态。
+    await tester.tap(find.text('ポータルの時間割を読み取る'));
+    await tester.pump();
     expect(find.textContaining('読み取り中'), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('ページを取得できませんでした'), findsOneWidget);
     expect(find.textContaining('interrupted'), findsNothing);
   });
 

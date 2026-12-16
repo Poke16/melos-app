@@ -11,6 +11,7 @@ import '../models/capture_diagnostics.dart';
 import '../models/dom_snapshot.dart';
 import '../models/portal_nav.dart';
 import '../models/week_grid.dart';
+import '../services/background_task_scheduler.dart';
 import '../services/dom_snapshot_exporter.dart';
 import '../services/portal_auth.dart';
 import '../services/portal_navigation.dart';
@@ -43,6 +44,7 @@ class PortalWebViewPage extends StatefulWidget {
     this.onSessionExpired,
     this.onBackgroundSessionFinished,
     this.initialFunction,
+    this.taskToken,
     super.key,
   });
 
@@ -105,6 +107,14 @@ class PortalWebViewPage extends StatefulWidget {
   final VoidCallback? onBackgroundSessionFinished;
   final PortalFunction? initialFunction;
 
+  /// 后台任务调度器的取消令牌（第 9 轮整合设计）。由 main 侧
+  /// 调度器在启动本页对应的任务时注入：抓取被高优先级任务
+  /// （导出/续期）抢占、或渲染进程退出时，令牌取消，本页随即
+  /// 触发在途等待脚本的 abort 钩子、stopLoading 硬件中断并
+  /// 结束后台会话，不等满脚本超时。可见页（手动浏览/导出）
+  /// 不传，行为与此前一致。
+  final WebViewCancellationToken? taskToken;
+
   @override
   State<PortalWebViewPage> createState() => _PortalWebViewPageState();
 }
@@ -154,9 +164,26 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
   /// 不再永远停在「读取中」。
   String? _capturePendingTarget;
 
+  /// 本页的抓取是否已落终态（产物交付或失败上报，第 9 轮）。
+  /// 第 8 轮的补报只覆盖「抓取已开始」的会话结束；认证没过
+  /// （静默登录失败、预认证 30 秒超时）时抓取根本没开始、
+  /// _capturePendingTarget 还是 null，会话照样被结束，原生侧
+  /// 状态却永远停在「读取中」——本轮在 _finishBackgroundSession
+  /// 里对未落终态的抓取型后台会话按其目标补报，堵上这个缺口。
+  bool _captureSettled = false;
+
   /// 最近一次 main-frame 就绪等待的结论（第 8 轮），抓取产物
   /// 上交前并入诊断（CaptureDiagnostics.mainFrameReady/Url）。
   MainFrameReadiness? _lastMainFrameReadiness;
+
+  /// 正在执行的 main-frame 等待脚本的 waitId 集合（第 9 轮）。
+  /// 任务取消时逐个经 evaluateJavascript 触发页内的
+  /// __melosAbortHooks[waitId]，JS 侧立刻断开观察器与定时器
+  /// 并 resolve，Dart 侧同时已用 Future.any 脱身（见
+  /// _waitForMainFrameContent）。
+  final Set<String> _activeWaitIds = <String>{};
+  int _waitSequence = 0;
+  int _baselineSequence = 0;
   bool _holdsLoginLock = false;
   bool _authenticated = false;
   bool _navigationStarted = false;
@@ -234,7 +261,49 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
         if (!_authenticated) unawaited(_finishBackgroundSession());
       });
     }
+    // 调度器取消（抢占/渲染进程退出）→ 本页即时收尾（第 9 轮
+    // 整合设计）：触发在途等待的 abort 钩子、stopLoading
+    // 硬件中断、结束后台会话。回调在取消时同步触发，内部
+    // 动作全部 unawaited/尽力而为，不阻塞调度器。
+    widget.taskToken?.registerCancelCallback(_onTaskCancelled);
     unawaited(_resolveEnvironment());
+  }
+
+  /// 任务令牌被取消时的收尾（第 9 轮）。stopLoading 会销毁
+  /// 页内脚本上下文，等待脚本的 abort 钩子要赶在它之前触发
+  /// （钩子触发失败也无妨：Dart 侧等待已用 Future.any 与
+  /// token 竞速脱身，钩子只是让 JS 侧观察器/定时器及时清理、
+  /// 不留残影）。
+  void _onTaskCancelled() {
+    for (final waitId in _activeWaitIds.toList()) {
+      _fireWaitAbort(waitId);
+    }
+    final controller = _controller;
+    if (controller != null) {
+      unawaited(
+        controller.stopLoading().catchError((_) {}),
+      );
+    }
+    if (widget.backgroundSession) {
+      unawaited(_finishBackgroundSession());
+    }
+  }
+
+  /// 经 evaluateJavascript 触发等待脚本的双向中止钩子。
+  /// 尽力而为：页面正在导航/进程已死时调用失败直接吞掉。
+  void _fireWaitAbort(String waitId) {
+    final controller = _controller;
+    if (controller == null) return;
+    unawaited(
+      controller
+          .evaluateJavascript(
+            source:
+                'window.__melosAbortHooks && '
+                'window.__melosAbortHooks["$waitId"] && '
+                'window.__melosAbortHooks["$waitId"]();',
+          )
+          .catchError((_) => null),
+    );
   }
 
   Future<void> _resolveEnvironment() async {
@@ -331,6 +400,9 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
   HeadlessInAppWebView _createHeadlessWebView() => HeadlessInAppWebView(
     initialUrlRequest: URLRequest(url: WebUri(portalBaseUrl)),
     webViewEnvironment: _webViewEnvironment,
+    // 非零逻辑视口（第 5 轮起）：0x0 的 headless 视图会被
+    // Chromium 节流定时器、门户脚本也可能跳过渲染，后台抓取
+    // 与静默登录都跑在这个视图里，尺寸不能省。
     initialSize: const Size(1280, 800),
     initialSettings: _webViewSettings,
     onWebViewCreated: _onWebViewCreated,
@@ -339,7 +411,32 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     onLoadStart: _onLoadStart,
     onLoadStop: _onLoadStop,
     onReceivedError: _onReceivedError,
+    onRenderProcessGone: _onRenderProcessGone,
   );
+
+  /// WebView2 渲染进程退出（第 9 轮）：进程一死，这个视图上的
+  /// 在途脚本调用只能等各自的 Dart 侧超时（10–17 秒）才收尾，
+  /// 视图本身也不会自愈。后台会话直接按异常结束处理（在途
+  /// 抓取经 _finishBackgroundSession 补报终态），下一次读取
+  /// 会新建视图，等于快速失败加重建；可见页只留日志，页面
+  /// 还在用户手里，由用户返回重进。
+  Future<void> _onRenderProcessGone(
+    InAppWebViewController controller,
+    RenderProcessGoneDetail detail,
+  ) async {
+    _logDiagnostic(
+      'render process gone didCrash=${detail.didCrash}',
+      url: _currentUrl,
+    );
+    // 令牌以 renderProcessGone 取消（第 9 轮）：_onTaskCancelled
+    // 随即收尾后台会话，调度器侧的任务以取消异常快速失败，
+    // 不等满脚本超时；main 侧靠 cancelReason 区分「进程退出」
+    // 与「被抢占」（前者照常落失败终态，后者不记失败）。
+    widget.taskToken?.cancel(reason: CancelReason.renderProcessGone);
+    if (widget.backgroundSession) {
+      await _finishBackgroundSession();
+    }
+  }
 
   Future<void> _runHeadlessWebView() async {
     try {
@@ -357,7 +454,21 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     // 抓取进行中会话被异常结束（第 8 轮）：补报失败，让原生侧
     // 状态落到终态。正常完成路径在交付产物/上报失败时已清零
     // _capturePendingTarget，不会走到这里重复上报。
-    final pendingTarget = _capturePendingTarget;
+    var pendingTarget = _capturePendingTarget;
+    if (pendingTarget == null && widget.backgroundSession && !_captureSettled) {
+      // 抓取还没开始会话就结束了（第 9 轮补的缺口）：认证没过
+      // （静默登录失败、预认证超时、渲染进程退出、平台无
+      // WebView）时 _openInitialFunction 根本没跑到，
+      // _capturePendingTarget 一直是 null，第 8 轮的补报覆盖
+      // 不到——原生侧状态会永远停在「读取中」，且按目标各自
+      // 判的防重复会把之后的读取全部挡掉。本页若是抓取型
+      // 后台会话（课表/通知且回调在位），按其目标补报。
+      if (_isScheduleFunction && widget.onScheduleHtml != null) {
+        pendingTarget = 'schedule';
+      } else if (_isNoticesFunction && widget.onNoticesHtml != null) {
+        pendingTarget = 'notices';
+      }
+    }
     if (pendingTarget != null) {
       _capturePendingTarget = null;
       _logDiagnostic(
@@ -839,6 +950,7 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
   void _reportCaptureFailure(String target, String reason) {
     // 失败已上报 = 抓取落终态，清掉进行中标记，避免后台会话
     // 结束时重复补报（第 8 轮）。
+    _captureSettled = true;
     if (_capturePendingTarget == target) _capturePendingTarget = null;
     _logDiagnostic('capture failed target=$target reason=$reason',
         url: _currentUrl);
@@ -885,11 +997,17 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
   Future<MainFrameReadiness?> _waitForMainFrameContent({
     required String target,
     required String mode,
+    bool skipBaselineMark = false,
+    String? baselineId,
   }) async {
     final controller = _controller;
     if (controller == null) return null;
+    final token = widget.taskToken;
+    final waitId =
+        'wait-${++_waitSequence}-${DateTime.now().microsecondsSinceEpoch}';
+    _activeWaitIds.add(waitId);
     try {
-      final result = await controller
+      final scriptFuture = controller
           .callAsyncJavaScript(
             functionBody: portalMainFrameWaitFunctionBody,
             arguments: {
@@ -897,9 +1015,43 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
               'timeoutMs': 12000,
               'quietMs': 150,
               'mode': mode,
+              'waitId': waitId,
+              'skipBaselineMark': skipBaselineMark,
+              if (baselineId != null) 'baselineId': baselineId,
             },
           )
           .timeout(const Duration(seconds: 17));
+      CallAsyncJavaScriptResult? result;
+      if (token == null) {
+        result = await scriptFuture;
+      } else {
+        // 与取消竞速（第 9 轮补充②①）：令牌一取消就脱身，
+        // 不死等脚本 IPC；JS 侧由 _onTaskCancelled 触发的
+        // abort 钩子收尾（观察器/定时器清理）。脚本 Future
+        // 之后即使迟到完成/报错也无人再读，吞掉防未处理异常。
+        unawaited(scriptFuture.then((_) {}, onError: (_) {}));
+        result = await Future.any<CallAsyncJavaScriptResult?>([
+          scriptFuture,
+          token.onCancelled.then<CallAsyncJavaScriptResult?>(
+            (_) => null,
+          ),
+        ]);
+        if (token.isCancelled) {
+          _logDiagnostic(
+            'main-frame wait aborted target=$target mode=$mode '
+            'reason=${token.cancelReason}',
+            url: _currentUrl,
+          );
+          return const MainFrameReadiness(
+            ready: false,
+            finishReason: 'aborted',
+            elapsedMs: 0,
+            framePath: null,
+            frameUrl: null,
+            frames: [],
+          );
+        }
+      }
       final value = result?.value;
       if (result?.error != null || value is! Map) {
         _logDiagnostic(
@@ -913,7 +1065,8 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
         'main-frame wait target=$target mode=$mode '
         'ready=${readiness.ready} reason=${readiness.finishReason} '
         'elapsed=${readiness.elapsedMs}ms '
-        'frame=${readiness.framePath ?? '-'}',
+        'frame=${readiness.framePath ?? '-'} '
+        'term=${readiness.termAtStart ?? '-'}->${readiness.pageTerm ?? '-'}',
         url: _currentUrl,
       );
       return readiness;
@@ -922,6 +1075,35 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
         'main-frame wait exception target=$target mode=$mode',
         url: _currentUrl,
       );
+      return null;
+    } finally {
+      _activeWaitIds.remove(waitId);
+    }
+  }
+
+  /// 给当前全部文档打 reload 基线标记（第 9 轮整合衔接点①）。
+  ///
+  /// 顺序红线：必须在触发动作（点深链/切换学期）之前调用。
+  /// 标记打完之后发生的导航产生的新文档不带标记、原文档的
+  /// 变更靠 MutationObserver 判定——之后的 reload 等待以
+  /// skipBaselineMark + 本次返回的 baselineId 启动，只认不打，
+  /// 杜绝「等待启动时新文档已被误标为基线」的竞态。注入失败
+  /// （页面未就绪等）返回 null，等待退回自打基线模式。
+  Future<String?> _prepareReloadBaseline() async {
+    final controller = _controller;
+    if (controller == null) return null;
+    final baselineId =
+        'base-${++_baselineSequence}-${DateTime.now().microsecondsSinceEpoch}';
+    try {
+      final result = await controller
+          .callAsyncJavaScript(
+            functionBody: portalBaselineMarkFunctionBody,
+            arguments: {'baselineId': baselineId},
+          )
+          .timeout(const Duration(seconds: 5));
+      if (result?.error != null) return null;
+      return baselineId;
+    } on Exception {
       return null;
     }
   }
@@ -951,6 +1133,10 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
       target: 'schedule',
       mode: 'load',
     );
+    // 切换学期之前先打基线（第 9 轮整合衔接点①）：顺序固定
+    // 为 打基线 → 触发切换 → 轮询观察。基线注入失败时 reload
+    // 等待退回自打基线（等待启动瞬间打），语义稍弱但不阻塞。
+    final baselineId = await _prepareReloadBaseline();
     final didSwitch = await _selectCurrentTerm(term);
     if (didSwitch == null) {
       // controller 已消失（页面被销毁）才进这里，属真失败。
@@ -960,16 +1146,20 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     if (didSwitch) {
       // 学期切换后等 iframe 重载完成再判命中（第 8 轮 reload
       // 模式，取代第 7 轮提取脚本 waitMutationFirst 的旧口径：
-      // 就绪判定统一收口到 main-frame 等待）。
+      // 就绪判定统一收口到 main-frame 等待）。基线已提前注入
+      // 时以 skipBaselineMark 启动（第 9 轮）。
       _lastMainFrameReadiness = await _waitForMainFrameContent(
         target: 'schedule',
         mode: 'reload',
+        skipBaselineMark: baselineId != null,
+        baselineId: baselineId,
       );
     }
     final extraction = await _runExtraction(target: 'schedule');
     if (extraction == null) return false;
     widget.onScheduleHtml?.call(_withMainFrameReadiness(extraction), term);
     _capturePendingTarget = null;
+    _captureSettled = true;
     await _closeCapturePage();
     return true;
   }
@@ -983,6 +1173,7 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     if (extraction == null) return false;
     await widget.onNoticesHtml?.call(_withMainFrameReadiness(extraction));
     _capturePendingTarget = null;
+    _captureSettled = true;
     await _closeCapturePage();
     return true;
   }
@@ -992,6 +1183,7 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     if (extraction == null) return false;
     await widget.onFunctionHtml?.call(extraction.html);
     _capturePendingTarget = null;
+    _captureSettled = true;
     await _closeCapturePage();
     return true;
   }
@@ -1199,14 +1391,19 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
             const labels = element.labels
               ? Array.from(element.labels).map((label) => label.innerText || '')
               : [];
-            const text = [
+            const ownText = [
               element.innerText || '',
               element.value || '',
-              ...labels,
-              element.parentElement?.innerText || ''
+              ...labels
             ].join(' ');
-            const term = termFromText(text);
-            if (term) return term;
+            const ownTerm = termFromText(ownText);
+            if (ownTerm) return ownTerm;
+            if (element.parentElement) {
+              const parentTerm = termFromText(
+                element.parentElement.innerText || ''
+              );
+              if (parentTerm) return parentTerm;
+            }
           }
           return null;
         };
@@ -1267,6 +1464,26 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
           control.dispatchEvent(new Event('change', {
             bubbles: true
           }));
+          // 「表示」类提交按钮兜底（第 9 轮）：有些门户改下拉
+          // 只更新控件值，必须再点同表单的表示/再表示/検索才
+          // 真正提交切换。只认同 form 内的精确文案按钮，不
+          // 跨表单乱点；没有这类按钮时维持只发 change 事件。
+          const form = control.form || control.closest('form');
+          if (form) {
+            const submit = Array.from(form.querySelectorAll(
+              'button,input[type="submit"],input[type="button"],' +
+              'a,[role="button"]'
+            )).find((item) => {
+              const label = normalize([
+                item.innerText || '',
+                item.value || '',
+                item.textContent || ''
+              ].join(' '));
+              return label === '表示' || label === '再表示' ||
+                label === '検索' || label === '表示する';
+            });
+            if (submit) submit.click();
+          }
         } else {
           control.click();
         }

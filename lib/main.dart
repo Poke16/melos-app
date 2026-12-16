@@ -16,6 +16,7 @@ import 'models/week_grid.dart';
 import 'models/today_courses.dart';
 import 'models/kyuko_hoko.dart';
 import 'models/schedule_change.dart';
+import 'services/background_task_scheduler.dart';
 import 'services/change_alert_notifier.dart';
 import 'services/change_store.dart';
 import 'services/portal_auth.dart';
@@ -717,6 +718,24 @@ class _MelosAppState extends State<MelosApp> {
   /// the keeper's factory resolves to null and nothing runs.
   final PortalSessionKeeper _sessionKeeper = PortalSessionKeeper();
 
+  /// 后台任务调度器与在跑条目记账（第 9 轮整合设计）。
+  /// 后台会话（静默登录续期/课表抓取/通知抓取）各自有独立的
+  /// headless WebView 与文档，但共用同一浏览器进程与门户
+  /// 服务端会话；结构导出虽是可见页，用的也是同一服务端
+  /// 会话。三类任务经 [BackgroundTaskScheduler] 共用一个执行
+  /// 槽位：续期（silentLogin，不可抢占）> 导出（manualExport，
+  /// 不可抢占）> 抓取（backgroundFetch，可被抢占）。抓取被
+  /// 抢占时保持数据、不记失败（见 _runFetchTask）；会话过期
+  /// 时抓取抛 SessionExpiredException 退出槽位，外层续期后
+  /// 重试一次（见调度器的 scheduleWithSessionRetry）。
+  final BackgroundTaskScheduler _taskScheduler =
+      BackgroundTaskScheduler();
+  OverlayEntry? _activeBackgroundEntry;
+
+  /// 被抢占取消的抓取目标（'schedule' / 'notices'）：导出
+  /// 任务结束后补发一次（整合设计⑤）。
+  final Set<String> _fetchesCancelledByPreemption = <String>{};
+
   DateTime get _now => widget.now ?? DateTime.now();
 
   @override
@@ -795,11 +814,7 @@ class _MelosAppState extends State<MelosApp> {
           widget.enableStartupSilentLogin) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && _hasCredentials) {
-            _openPortal(
-              AppCopy.of(_language),
-              closeOnAuthentication: true,
-              backgroundSession: true,
-            );
+            unawaited(_runSilentLoginSession());
           }
         });
       }
@@ -990,11 +1005,17 @@ class _MelosAppState extends State<MelosApp> {
   void _readSchedule(CaptureExtraction extraction, AcademicTerm term) {
     final copy = AppCopy.of(_language);
     var diagnostics = extraction.diagnostics;
-    if (diagnostics.totalHtmlBytes == 0 || diagnostics.onLoginPage) {
+    if (diagnostics.totalHtmlBytes == 0 ||
+        diagnostics.onLoginPage ||
+        diagnostics.hasSessionTimeout) {
       setState(() {
         _scheduleError = copy.scheduleParseFailed;
         _scheduleStatus = _scheduleStatus.failed(
-          reason: diagnostics.onLoginPage ? 'login_page' : 'capture_empty',
+          reason: diagnostics.onLoginPage
+              ? 'login_page'
+              : diagnostics.hasSessionTimeout
+              ? 'session_expired'
+              : 'capture_empty',
           at: _now,
           outcome: CaptureOutcome.pageNotCaptured,
           diagnostics: diagnostics,
@@ -1131,12 +1152,18 @@ class _MelosAppState extends State<MelosApp> {
   /// 通知无学期过滤，filteredCount 恒等于解析条数）。
   Future<void> _readNotices(CaptureExtraction extraction) async {
     var diagnostics = extraction.diagnostics;
-    if (diagnostics.totalHtmlBytes == 0 || diagnostics.onLoginPage) {
+    if (diagnostics.totalHtmlBytes == 0 ||
+        diagnostics.onLoginPage ||
+        diagnostics.hasSessionTimeout) {
       if (!mounted) return;
       setState(() {
         _noticesError = AppCopy.of(_language).portalLoadFailed;
         _noticesStatus = _noticesStatus.failed(
-          reason: diagnostics.onLoginPage ? 'login_page' : 'capture_empty',
+          reason: diagnostics.onLoginPage
+              ? 'login_page'
+              : diagnostics.hasSessionTimeout
+              ? 'session_expired'
+              : 'capture_empty',
           at: _now,
           outcome: CaptureOutcome.pageNotCaptured,
           diagnostics: diagnostics,
@@ -1222,24 +1249,181 @@ class _MelosAppState extends State<MelosApp> {
   /// 进行中重复点读取直接忽略，不叠加后台会话。
   void _startScheduleRead(AppCopy copy) {
     if (_scheduleStatus.phase == CapturePhase.running) return;
+    final previousStatus = _scheduleStatus;
     setState(() {
       _scheduleError = null;
       _scheduleStatus = _scheduleStatus.running(at: _now);
     });
-    final function = portalFunctions.firstWhere(
-      (item) => item.name == '履修登録状況照会',
+    unawaited(
+      _runFetchTask(
+        target: 'schedule',
+        copy: copy,
+        previousStatus: previousStatus,
+      ),
     );
-    _openPortal(copy, function: function, backgroundSession: true);
   }
 
   void _startNoticesRead(AppCopy copy) {
     if (_noticesStatus.phase == CapturePhase.running) return;
+    final previousStatus = _noticesStatus;
     setState(() {
       _noticesError = null;
       _noticesStatus = _noticesStatus.running(at: _now);
     });
-    final function = portalFunctions.firstWhere((item) => item.name == '新着掲示');
-    _openPortal(copy, function: function, backgroundSession: true);
+    unawaited(
+      _runFetchTask(
+        target: 'notices',
+        copy: copy,
+        previousStatus: previousStatus,
+      ),
+    );
+  }
+
+  /// 一次后台抓取的调度器任务（第 9 轮整合设计）：经调度器
+  /// 以 backgroundFetch 优先级（可被抢占）运行 [ _openFetchSession ]，
+  /// 会话过期时由调度器在槽位外续期（[_runSilentLoginSession]）
+  /// 后重试一次。三类结局在本方法收口：
+  /// * 正常/失败：状态已由回调路径（_readSchedule/_readNotices/
+  ///   _handleCaptureFailed）落定，本方法无动作；
+  /// * 被抢占取消（WebViewTaskCancelledException）：不记失败、
+  ///   不清数据，状态恢复到本次读取之前（[previousStatus]），
+  ///   目标记入 [_fetchesCancelledByPreemption]，导出结束后
+  ///   补发一次；
+  /// * 续期后仍过期（SessionExpiredException 上抛）：落失败
+  ///   终态 session_still_expired（四态归 pageNotCaptured）。
+  Future<void> _runFetchTask({
+    required String target,
+    required AppCopy copy,
+    required CaptureStatus previousStatus,
+  }) async {
+    var cancelledByPreemption = false;
+    try {
+      await _taskScheduler.scheduleWithSessionRetry<void>(
+        priority: BackgroundTaskPriority.backgroundFetch,
+        preemptible: true,
+        dedupeKey: 'fetch_$target',
+        ensureSession: _runSilentLoginSession,
+        action: (token) => _openFetchSession(target, copy, token),
+      );
+    } on WebViewTaskCancelledException {
+      cancelledByPreemption = true;
+    } on SessionExpiredException {
+      _handleCaptureFailed(target, 'session_still_expired');
+    } on Exception {
+      // 抓取失败已由回调路径落状态，这里只防未处理异常
+      // 外泄到按钮回调。
+    }
+    if (cancelledByPreemption && mounted) {
+      setState(() {
+        if (target == 'schedule') {
+          _scheduleStatus = previousStatus;
+        } else {
+          _noticesStatus = previousStatus;
+        }
+      });
+      _fetchesCancelledByPreemption.add(target);
+    }
+  }
+
+  /// 打开一次抓取后台会话并等它结束（调度器 action 本体）。
+  ///
+  /// 结局经回调收口成本方法的返回值/异常：
+  /// * 提取产物先查会话过期信号（onLoginPage/hasSessionTimeout，
+  ///   整合设计③的双识别在提取脚本侧已合并）：命中则不进
+  ///   _readSchedule，记下 SessionExpiredException 待会话结束
+  ///   后抛出——action 内不续期、不重入调度（防死锁红线），
+  ///   续期重试由调度器在槽位外完成；
+  /// * 产物正常交付 → 返回（状态已由 _readSchedule 等落定）；
+  /// * 页面失败上报 → 经包装后的 onCaptureFailed 落状态后
+  ///   返回（被抢占时页面补报的 capture_session_ended 在此
+  ///   被吞掉，取消语义由令牌在下方统一裁决）；
+  /// * 令牌被抢占取消且产物未交付 → 抛
+  ///   WebViewTaskCancelledException（UI 层不记失败）。
+  Future<void> _openFetchSession(
+    String target,
+    AppCopy copy,
+    WebViewCancellationToken token,
+  ) async {
+    final function = target == 'schedule'
+        ? portalFunctions.firstWhere((item) => item.name == '履修登録状況照会')
+        : portalFunctions.firstWhere((item) => item.name == '新着掲示');
+    final settled = Completer<void>();
+    Object? pendingError;
+    var delivered = false;
+    bool isExpiry(CaptureExtraction extraction) =>
+        extraction.diagnostics.onLoginPage ||
+        extraction.diagnostics.hasSessionTimeout;
+    _openPortal(
+      copy,
+      function: function,
+      backgroundSession: true,
+      taskToken: token,
+      sessionSettled: settled,
+      onScheduleHtml: target == 'schedule'
+          ? (extraction, term) {
+              if (isExpiry(extraction)) {
+                pendingError = const SessionExpiredException();
+                return;
+              }
+              delivered = true;
+              _readSchedule(extraction, term);
+            }
+          : null,
+      onNoticesHtml: target == 'notices'
+          ? (extraction) async {
+              if (isExpiry(extraction)) {
+                pendingError = const SessionExpiredException();
+                return;
+              }
+              delivered = true;
+              await _readNotices(extraction);
+            }
+          : null,
+      onCaptureFailed: (failedTarget, reason) {
+        if (token.isCancelled &&
+            token.cancelReason == CancelReason.preempted) {
+          return;
+        }
+        _handleCaptureFailed(failedTarget, reason);
+      },
+    );
+    await settled.future;
+    if (!delivered &&
+        token.isCancelled &&
+        token.cancelReason == CancelReason.preempted) {
+      throw const WebViewTaskCancelledException(CancelReason.preempted);
+    }
+    final error = pendingError;
+    if (error != null) throw error;
+  }
+
+  /// 静默登录续期会话（调度器 silentLogin 优先级、不可
+  /// 抢占、dedupe 合并）：启动时跑一次；抓取检出会话过期时
+  /// 由 scheduleWithSessionRetry 在槽位外调它续期。续期
+  /// 会话自身就是一个后台门户页（页内完成静默登录后自关），
+  /// 本方法等它结束即返回，成败由后续抓取/页面状态体现。
+  Future<void> _runSilentLoginSession() async {
+    try {
+      await _taskScheduler.schedule<void>(
+        priority: BackgroundTaskPriority.silentLogin,
+        preemptible: false,
+        dedupeKey: 'silentLogin',
+        action: (token) async {
+          final settled = Completer<void>();
+          _openPortal(
+            AppCopy.of(_language),
+            closeOnAuthentication: true,
+            backgroundSession: true,
+            taskToken: token,
+            sessionSettled: settled,
+          );
+          await settled.future;
+        },
+      );
+    } on Exception {
+      // 续期失败不外抛：调用方（启动流程/抓取重试）各自有
+      // 失败落点。
+    }
   }
 
   PortalFunction _functionByName(String name) =>
@@ -1250,14 +1434,66 @@ class _MelosAppState extends State<MelosApp> {
   /// 门户页先把目标功能页加载进 main-frame 并等内容就绪再
   /// 快照，不再只拍首页外壳（第 7 轮的导出就这样导错过一次）。
   /// マイページ入口一次导两个目标，原生页入口导本页目标。
+  /// 第 9 轮：导出经调度器以 manualExport 优先级运行，在跑
+  /// 的抓取被取消令牌抢占（见 _runExportTask），不让导出与
+  /// 抓取在同一服务端会话里并行。
   void _openStructureExport(AppCopy copy, List<String> functionNames) {
-    _openPortal(
-      copy,
-      structureExport: true,
-      exportFunctions: [
-        for (final name in functionNames) _functionByName(name),
-      ],
-    );
+    unawaited(_runExportTask(copy, functionNames));
+  }
+
+  /// 结构导出任务（第 9 轮整合设计）：经调度器以
+  /// manualExport 优先级（不可抢占）运行——在跑的抓取
+  /// （backgroundFetch、可抢占）会被调度器取消令牌，页面
+  /// 随即 abort 等待、stopLoading 并结束会话，抓取侧以
+  /// WebViewTaskCancelledException 收尾（不记失败、保持
+  /// 数据，见 _runFetchTask）。导出页是可见页，任务在路由
+  /// 关闭时才算结束；导出期间到达的抓取/续期按优先级排队。
+  /// 导出结束后，把被抢占取消的抓取补发一次（整合设计⑤）。
+  Future<void> _runExportTask(
+    AppCopy copy,
+    List<String> functionNames,
+  ) async {
+    try {
+      await _taskScheduler.schedule<void>(
+        priority: BackgroundTaskPriority.manualExport,
+        preemptible: false,
+        dedupeKey: 'manualExport',
+        action: (token) async {
+          final closed = Completer<void>();
+          _openPortal(
+            copy,
+            structureExport: true,
+            exportFunctions: [
+              for (final name in functionNames) _functionByName(name),
+            ],
+            taskToken: token,
+            onRoutePushed: (routeFuture) {
+              unawaited(
+                routeFuture.whenComplete(() {
+                  if (!closed.isCompleted) closed.complete();
+                }),
+              );
+            },
+          );
+          await closed.future;
+        },
+      );
+    } on Exception {
+      // 导出任务异常不外抛：入口是按钮回调，失败已由页面
+      // 内消息呈现。
+    }
+    if (!mounted) return;
+    final pending = Set<String>.of(_fetchesCancelledByPreemption);
+    _fetchesCancelledByPreemption.clear();
+    if (pending.isEmpty) return;
+    final currentCopy = AppCopy.of(_language);
+    for (final target in pending) {
+      if (target == 'schedule') {
+        _startScheduleRead(currentCopy);
+      } else if (target == 'notices') {
+        _startNoticesRead(currentCopy);
+      }
+    }
   }
 
   /// WebView 侧抓取失败的上报入口（portal_web_view 的 onCaptureFailed）。
@@ -1313,6 +1549,13 @@ class _MelosAppState extends State<MelosApp> {
     String? initialChildTitle,
     bool structureExport = false,
     List<PortalFunction>? exportFunctions,
+    WebViewCancellationToken? taskToken,
+    Completer<void>? sessionSettled,
+    void Function(CaptureExtraction extraction, AcademicTerm term)?
+    onScheduleHtml,
+    Future<void> Function(CaptureExtraction extraction)? onNoticesHtml,
+    void Function(String target, String reason)? onCaptureFailed,
+    void Function(Future<void> routeFuture)? onRoutePushed,
   }) {
     final navigator = _navigatorKey.currentState;
     if (navigator == null) {
@@ -1335,11 +1578,14 @@ class _MelosAppState extends State<MelosApp> {
       loginFailedMessage: copy.loginFailed,
       silentLoginFailedMessage: copy.silentLoginFailed,
       readScheduleLabel: copy.readSchedule,
-      onScheduleHtml: _readSchedule,
+      onScheduleHtml: onScheduleHtml ?? _readSchedule,
       enableStructureExport: structureExport,
       exportTargets: exportFunctions ?? const [],
-      onCaptureFailed: _handleCaptureFailed,
-      onNoticesHtml: function?.name == '新着掲示' ? _readNotices : null,
+      onCaptureFailed: onCaptureFailed ?? _handleCaptureFailed,
+      onNoticesHtml:
+          onNoticesHtml ??
+          (function?.name == '新着掲示' ? _readNotices : null),
+      taskToken: taskToken,
       onFunctionHtml: contentFunction != null
           ? (html) => _readFunctionContent(contentFunction, html)
           : null,
@@ -1364,6 +1610,16 @@ class _MelosAppState extends State<MelosApp> {
             ..remove()
             ..dispose();
         }
+        if (identical(_activeBackgroundEntry, backgroundSessionEntry)) {
+          _activeBackgroundEntry = null;
+        }
+        // 调度器 action 的等待点（第 9 轮整合设计）：会话以
+        // 任何方式结束（正常完成/失败/被取消/进程退出）都
+        // 完成它，action 据令牌与回调记录裁决结局，槽位
+        // 随之释放，绝不楔死。
+        if (sessionSettled != null && !sessionSettled.isCompleted) {
+          sessionSettled.complete();
+        }
       },
       onAuthenticated: () async {
         if (!mounted) return;
@@ -1376,11 +1632,19 @@ class _MelosAppState extends State<MelosApp> {
       initialFunction: function,
     );
     if (backgroundSession) {
+      // 串行化在调度器层（第 9 轮整合设计）：本方法只被
+      // 调度器 action（抓取/续期）或不占槽位的旧路径调用，
+      // 条目直接插入；会话结束经 onBackgroundSessionFinished
+      // 完成 sessionSettled，action 收尾后槽位才释放。
       final entry = OverlayEntry(builder: (_) => Offstage(child: page));
       backgroundSessionEntry = entry;
+      _activeBackgroundEntry = entry;
       navigator.overlay!.insert(entry);
     } else {
-      navigator.push(MaterialPageRoute<void>(builder: (_) => page));
+      final routeFuture = navigator.push(
+        MaterialPageRoute<void>(builder: (_) => page),
+      );
+      onRoutePushed?.call(routeFuture);
     }
     // 第 6 轮曾在这里挂「路由 pop 时把进行中状态落为
     // interrupted」的中断守护，第 8 轮删除：课表/通知抓取已

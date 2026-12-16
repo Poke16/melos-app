@@ -18,6 +18,12 @@ AcademicTerm academicTermForDate(DateTime date) =>
     : AcademicTerm.second;
 
 /// 单条课程记录。
+///
+/// 连堂（rowspan 跨节次）在解析层按覆盖节次展开成多条记录，
+/// 每条的 [period] 是它落入的那一节，[startPeriod]/[endPeriod]
+/// 记原始覆盖范围（单节课时与 [period] 相等），[isConsecutive]
+/// 供详情展示区分连堂——网格构建仍按 [period] 逐节落格，
+/// 展示结构不变（第 9 轮补充⑥③的模型映射）。
 class CourseEntry {
   /// 1 = 周一 … 7 = 周日（周课表网格仅含周一–周六）
   final int weekday;
@@ -31,6 +37,23 @@ class CourseEntry {
   final String? teacher;
   final AcademicTerm term;
 
+  /// 连堂的起始节次（未指定时等于 [period]）。
+  int get startPeriod => _startPeriod ?? period;
+  final int? _startPeriod;
+
+  /// 连堂的结束节次（未指定时等于 [period]）。
+  int get endPeriod => _endPeriod ?? period;
+  final int? _endPeriod;
+
+  /// 是否连堂（覆盖 2 节以上）。
+  bool get isConsecutive => endPeriod > startPeriod;
+
+  /// 季度/半学期标签（第 9 轮补充⑦③）：科目名行首的
+  /// [1Q]/（2Q）/前後半 等前缀解析后单独存放，不污染
+  /// [name]；无标签时为 null。隔週/奇数週/偶数週类标签按
+  /// 原文留在 [name] 里，不在此列。
+  final String? quarterTag;
+
   const CourseEntry({
     required this.weekday,
     required this.period,
@@ -38,7 +61,11 @@ class CourseEntry {
     required this.room,
     this.teacher,
     this.term = AcademicTerm.first,
-  });
+    int? startPeriod,
+    int? endPeriod,
+    this.quarterTag,
+  }) : _startPeriod = startPeriod,
+       _endPeriod = endPeriod;
 
   @override
   String toString() =>

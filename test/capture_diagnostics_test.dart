@@ -151,6 +151,8 @@ void main() {
         'rawRowCount': 11,
         'onLoginPage': false,
         'pageTerm': 'second',
+        'pageUrl': 'https://example.jp/campusportal.do',
+        'pageTitle': '架空ポータル',
         'frames': [
           {
             'path': 'top',
@@ -189,6 +191,11 @@ void main() {
       expect(result.hitContainerCount, 1);
       expect(result.rawRowCount, 11);
       expect(result.pageTerm, 'second');
+      // 第 9 轮：顶层文档 URL/标题随诊断留存，深链落点可核对。
+      expect(result.pageUrl, 'https://example.jp/campusportal.do');
+      expect(result.pageTitle, '架空ポータル');
+      expect(result.summary, contains('page=https://example.jp/campusportal.do'));
+      expect(result.summary, contains('title=架空ポータル'));
       expect(result.frames, hasLength(3));
       expect(result.frames[1].path, 'top/iframe[0]');
       expect(result.frames[1].hitCount, 1);

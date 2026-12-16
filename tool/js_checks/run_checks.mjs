@@ -108,10 +108,13 @@ async function scenarioExtractionIframeHit() {
   check('finishReason 是 hit 系', result.finishReason.startsWith('hit'),
     result.finishReason);
   check('命中容器 1 个', result.hitContainerCount === 1);
-  check('帧数 2', result.frames.length === 2);
-  check('顶层帧未命中', result.frames[0].hitCount === 0);
-  check('iframe 帧命中 1', result.frames[1].hitCount === 1);
-  check('原始行数 = 表行数 3', result.frames[1].rowCount === 3);
+  check('帧数 2', result.frameDetails.length === 2);
+  check('顶层帧未命中', result.frameDetails[0].hitCount === 0);
+  check('iframe 帧命中 1', result.frameDetails[1].hitCount === 1);
+  check('原始行数 = 表行数 3', result.frameDetails[1].rowCount === 3);
+  check('有效帧 2（顶层 + iframe 都非空）', result.accessibleFrames === 2);
+  check('片段回传（命中容器即片段）', Array.isArray(result.fragments) &&
+    result.fragments.length === 1);
   check('回传 HTML 含课表', result.html.includes('schedule'));
   check('页面已选学期 second', result.pageTerm === 'second');
   check('不在登录页', result.onLoginPage === false);
@@ -304,16 +307,116 @@ const frameScheduleHtml = `<!DOCTYPE html><html><body>
     <tr><th>1限</th><td>00000<br>文文文<br>文文文文</td><td></td><td></td><td></td><td></td><td></td></tr>
   </tbody></table>
 </body></html>`;
+const frameFirstHtml =
+  '<!DOCTYPE html><html><body>' +
+  '<div class="term"><span class="active">前期</span><span>後期</span></div>' +
+  scheduleTableHtml +
+  '</body></html>';
 
-function runWait(window, target, mode) {
+function runWait(window, target, mode, opts = {}) {
   // 与 Dart 侧 callAsyncJavaScript 的 arguments 同口径：
-  // target/timeoutMs/quietMs/mode 以同名变量注入函数体。
+  // target/timeoutMs/quietMs/mode/waitId/baselineId/
+  // skipBaselineMark 以同名变量注入函数体。
   const prelude =
     `const target = ${JSON.stringify(target)};` +
-    'const timeoutMs = 12000;' +
+    `const timeoutMs = ${opts.timeoutMs ?? 12000};` +
     'const quietMs = 150;' +
-    `const mode = ${JSON.stringify(mode)};`;
+    `const mode = ${JSON.stringify(mode)};` +
+    `const waitId = ${JSON.stringify(opts.waitId ?? null)};` +
+    `const baselineId = ${JSON.stringify(opts.baselineId ?? null)};` +
+    `const skipBaselineMark = ${opts.skipBaselineMark === true};`;
   return window.eval(`(async () => { ${prelude}\n${portalWaitBody} })()`);
+}
+
+const portalBaselineBody = extractBody('portalBaselineMarkFunctionBody');
+
+function runBaselineMark(window, baselineId) {
+  const prelude = `const baselineId = ${JSON.stringify(baselineId)};`;
+  return window.eval(`(async () => { ${prelude}\n${portalBaselineBody} })()`);
+}
+
+async function scenarioExtractionNestedDedupe() {
+  console.log('X1 提取：嵌套同形表去重（外层命中剔除内层）');
+  const inner =
+    '<table class="schedule">' +
+    '<tr><th></th><th>月</th><th>火</th><th>水</th><th>木</th><th>金</th><th>土</th></tr>' +
+    '<tr><th>1限</th><td>内側科目</td><td></td><td></td><td></td><td></td><td></td></tr>' +
+    '</table>';
+  const outer =
+    '<table class="schedule">' +
+    '<tr><th></th><th>月</th><th>火</th><th>水</th><th>木</th><th>金</th><th>土</th></tr>' +
+    `<tr><th>1限</th><td>${inner}</td><td></td><td></td><td></td><td></td><td></td></tr>` +
+    '</table>';
+  const window = makeWindow(`<html><body>${outer}</body></html>`);
+  const result = await runExtraction(window, { target: 'schedule' });
+  check('命中容器只计外层 1 个', result.hitContainerCount === 1,
+    `hitContainerCount=${result.hitContainerCount}`);
+  check('fragments 只回传外层 1 段',
+    Array.isArray(result.fragments) && result.fragments.length === 1);
+}
+
+async function scenarioExtractionBlankShell() {
+  console.log('X2 提取：空壳 #main-frame（iframe 仍 about:blank）不计有效帧');
+  const window = makeWindow(
+    '<html><body><div id="main-frame"><iframe></iframe></div></body></html>',
+  );
+  const result = await runExtraction(window, {
+    target: 'schedule',
+    timeoutMs: 700,
+  });
+  check('有效帧只计顶层 1', result.accessibleFrames === 1,
+    `accessibleFrames=${result.accessibleFrames}`);
+  const blank = result.frameDetails.find((f) => f.path === 'top/iframe[0]');
+  check('空白帧在明细中标 empty', blank !== undefined && blank.empty === true,
+    JSON.stringify(result.frameDetails));
+  check('总字节只计顶层帧',
+    result.totalHtmlBytes === result.frameDetails[0].htmlBytes,
+    `total=${result.totalHtmlBytes}`);
+  check('零命中（态 1 可被准确触发）', result.hitContainerCount === 0);
+}
+
+async function scenarioExtractionPasswordFallback() {
+  console.log('X3 提取：无 #main-frame 时顶层文档密码框兜底');
+  const window = makeWindow(
+    '<html><body><form><input type="text" name="userName">' +
+      '<input type="password" name="password"></form></body></html>',
+  );
+  const result = await runExtraction(window, {
+    target: 'notices',
+    timeoutMs: 400,
+  });
+  check('hasPasswordInput 为真', result.hasPasswordInput === true);
+  check('onLoginPage 随之为真', result.onLoginPage === true);
+}
+
+async function scenarioExtractionUtf8Bytes() {
+  console.log('X4 提取：字节数用 TextEncoder 计 UTF-8 真实字节');
+  const window = makeWindow(
+    '<html><body><table><tr><td>日本語のテキストです</td></tr></table></body></html>',
+  );
+  const result = await runExtraction(window, {
+    target: 'notices',
+    timeoutMs: 400,
+  });
+  const outer = window.document.documentElement.outerHTML;
+  const expected = new TextEncoder().encode(outer).length;
+  check('htmlBytes 等于 UTF-8 字节数',
+    result.frameDetails[0].htmlBytes === expected,
+    `htmlBytes=${result.frameDetails[0].htmlBytes} expected=${expected}`);
+  check('字节数大于字符串长度（多字节字符）', expected > outer.length);
+}
+
+async function scenarioExtractionSessionTimeout() {
+  console.log('X5 提取：会话超时中间页文案 → hasSessionTimeout');
+  const window = makeWindow(
+    '<html><body><p>セッションがタイムアウトしました。再度ログインしてください。</p></body></html>',
+  );
+  const result = await runExtraction(window, {
+    target: 'schedule',
+    timeoutMs: 400,
+  });
+  check('hasSessionTimeout 为真', result.hasSessionTimeout === true);
+  check('无密码框时不冒充登录页', result.hasPasswordInput === false);
 }
 
 async function scenarioMainFrameWait() {
@@ -321,6 +424,113 @@ async function scenarioMainFrameWait() {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     if (req.url === '/frame') {
       res.end(frameScheduleHtml);
+    } else if (req.url === '/frame-first') {
+      res.end(frameFirstHtml);
+    } else if (req.url === '/frame-blank') {
+      res.end('<!DOCTYPE html><html><body><p>blank</p></body></html>');
+    } else if (req.url === '/w4-top') {
+      // 第 9 轮①：300ms 后整体替换 iframe 元素（模拟门户重写
+      // #main-frame 的 innerHTML）。
+      res.end(
+        '<!DOCTYPE html><html><body>' +
+          '<div class="portlet" id="main-frame"><iframe src="/frame-blank"></iframe></div>' +
+          '<script>setTimeout(() => {' +
+          "  document.getElementById('main-frame').innerHTML =" +
+          "    '<iframe src=\"/frame\"></iframe>';" +
+          '}, 300);</script>' +
+          '</body></html>',
+      );
+    } else if (req.url === '/w5-top') {
+      // 第 9 轮③：300ms 后把内容直接注入 #main-frame 的 div。
+      res.end(
+        '<!DOCTYPE html><html><body>' +
+          '<div class="portlet" id="main-frame"></div>' +
+          '<script>setTimeout(() => {' +
+          "  document.getElementById('main-frame').innerHTML =" +
+          "    '<table><tbody>' +" +
+          "    '<tr><th></th><th>月</th><th>火</th><th>水</th><th>木</th><th>金</th><th>土</th></tr>' +" +
+          "    '<tr><th>1限</th><td>注入科目</td><td></td><td></td><td></td><td></td><td></td></tr>' +" +
+          "    '</tbody></table>';" +
+          '}, 300);</script>' +
+          '</body></html>',
+      );
+    } else if (req.url === '/w6-top') {
+      res.end(
+        '<!DOCTYPE html><html><body>' +
+          '<div class="portlet" id="main-frame"><iframe src="/w6-inner"></iframe></div>' +
+          '</body></html>',
+      );
+    } else if (req.url === '/w6-inner') {
+      // 第 9 轮③：内层页 300ms 后再套一层 iframe 加载功能页。
+      res.end(
+        '<!DOCTYPE html><html><body><p>inner</p>' +
+          '<script>setTimeout(() => {' +
+          "  const f = document.createElement('iframe');" +
+          "  f.src = '/frame';" +
+          '  document.body.appendChild(f);' +
+          '}, 300);</script>' +
+          '</body></html>',
+      );
+    } else if (req.url === '/w7-top') {
+      // 第 9 轮④：iframe 在 200ms 时重渲染（学期 second→first），
+      // 可见 loading 遮罩到 900ms 才消失。
+      res.end(
+        '<!DOCTYPE html><html><body>' +
+          '<div class="portlet" id="main-frame"><iframe src="/frame"></iframe></div>' +
+          '<div class="loading" id="overlay">loading</div>' +
+          '<script>' +
+          "const frame = document.querySelector('#main-frame iframe');" +
+          "frame.addEventListener('load', () => {" +
+          '  setTimeout(() => {' +
+          '    frame.contentDocument.body.innerHTML =' +
+          "      '<div><span class=\"active\">前期</span><span>後期</span></div>' +" +
+          "      '<table><tbody>' +" +
+          "      '<tr><th></th><th>月</th><th>火</th><th>水</th><th>木</th><th>金</th><th>土</th></tr>' +" +
+          "      '<tr><th>2限</th><td></td><td>文文</td><td></td><td></td><td></td><td></td></tr>' +" +
+          "      '</tbody></table>';" +
+          '  }, 200);' +
+          '  setTimeout(() => {' +
+          "    document.getElementById('overlay').style.display = 'none';" +
+          '  }, 900);' +
+          '});' +
+          '</script>' +
+          '</body></html>',
+      );
+    } else if (req.url === '/w9-top') {
+      // aria-busy 遮罩（无 .loading 类）：iframe 在 200ms 重渲染，
+      // 遮罩元素到 900ms 才被移除（由场景脚本驱动移除）。
+      res.end(
+        '<!DOCTYPE html><html><body>' +
+          '<div class="portlet" id="main-frame">' +
+          '<div id="w9-overlay" aria-busy="true" style="position:absolute;inset:0;background:#fff">処理中</div>' +
+          '<iframe src="/frame"></iframe></div>' +
+          '</body></html>',
+      );
+    } else if (req.url === '/w10-top') {
+      // 纯短文本遮罩（无任何已知类名）。
+      res.end(
+        '<!DOCTYPE html><html><body>' +
+          '<div class="portlet" id="main-frame">' +
+          '<div id="w10-overlay" style="position:absolute;inset:0;background:#fff">読み込み中…</div>' +
+          '<iframe src="/frame"></iframe></div>' +
+          '</body></html>',
+      );
+    } else if (req.url === '/w8-top') {
+      // 第 9 轮②：300ms 时往 about:blank 的 iframe 文档里写
+      // 目标形状的表格（不得判就绪），900ms 时才导航 src。
+      res.end(
+        '<!DOCTYPE html><html><body>' +
+          '<div class="portlet" id="main-frame"><iframe id="f"></iframe></div>' +
+          '<script>' +
+          "const frame = document.getElementById('f');" +
+          'setTimeout(() => {' +
+          '  frame.contentDocument.body.innerHTML =' +
+          "    '<table><tbody><tr><td>後期 月曜日 1時限 テスト</td></tr></tbody></table>';" +
+          '}, 300);' +
+          "setTimeout(() => { frame.src = '/frame'; }, 900);" +
+          '</script>' +
+          '</body></html>',
+      );
     } else if (req.url === '/top-blank') {
       res.end(
         '<!DOCTYPE html><html><body>' +
@@ -363,8 +573,17 @@ async function scenarioMainFrameWait() {
       check('W2 load 模式：iframe 已加载课表 → ready', result.ready === true);
       check('W2 framePath 指向 main-frame 的 iframe', result.framePath === 'top/iframe[0]');
       check(
-        'W2 帧诊断带命中数',
-        result.frames.length === 1 && result.frames[0].hitCount >= 1,
+        'W2 帧诊断带命中数（第 9 轮起含 #main-frame 伪帧条目，按路径查）',
+        result.frames.some(
+          (f) => f.path === 'top/iframe[0]' && f.hitCount >= 1,
+        ) &&
+          result.frames.some((f) => f.path === 'top/#main-frame'),
+        JSON.stringify(result.frames.map((f) => f.path)),
+      );
+      check(
+        'W2 等待前后学期都有记录（第 9 轮，均为 second）',
+        result.termAtStart === 'second' && result.pageTerm === 'second',
+        `termAtStart=${result.termAtStart} pageTerm=${result.pageTerm}`,
       );
       dom.window.close();
     }
@@ -404,6 +623,11 @@ async function scenarioMainFrameWait() {
         'W3 finishReason=ready_after_reload',
         result.finishReason === 'ready_after_reload',
       );
+      check(
+        'W3 学期前后值记录切换生效（第 9 轮，second → first）',
+        result.termAtStart === 'second' && result.pageTerm === 'first',
+        `termAtStart=${result.termAtStart} pageTerm=${result.pageTerm}`,
+      );
       dom.window.close();
     }
     // W1：iframe 一直空白（真实导出当时的形态）→ 超时且
@@ -422,12 +646,244 @@ async function scenarioMainFrameWait() {
       check('W1 空白 iframe → ready=false', result.ready === false);
       check('W1 finishReason=timeout', result.finishReason === 'timeout');
       check(
-        'W1 帧诊断：url=nullblank（与真实快照的表示一致）、零命中',
-        result.frames.length === 1 &&
-          result.frames[0].url === 'nullblank' &&
-          result.frames[0].hitCount === 0,
+        'W1 帧诊断：iframe 的 url=nullblank（与真实快照的表示一致）、零命中；' +
+          '第 9 轮起另有 #main-frame 伪帧条目',
+        result.frames.length === 2 &&
+          result.frames.some(
+            (f) =>
+              f.path === 'top/iframe[0]' &&
+              f.url === 'nullblank' &&
+              f.hitCount === 0,
+          ) &&
+          result.frames.some((f) => f.path === 'top/#main-frame'),
+        JSON.stringify(result.frames.map((f) => `${f.path}:${f.url}`)),
       );
       dom.window.close();
+    }
+    // W4–W8（第 9 轮）：共用装载辅助。
+    async function loadTopPage(path) {
+      const dom = new JSDOM('', {
+        url: `${base}${path}`,
+        runScripts: 'dangerously',
+        resources: 'usable',
+      });
+      const html = await (await fetch(`${base}${path}`)).text();
+      dom.window.document.write(html);
+      dom.window.document.close();
+      return dom;
+    }
+    async function awaitIframeLoad(dom) {
+      const iframe = dom.window.document.querySelector('#main-frame iframe');
+      if (!iframe) return null;
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, 2000);
+        iframe.addEventListener('load', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+      return iframe;
+    }
+    // W4：等待期间 iframe 元素被整体替换 → 在新 iframe 上判就绪。
+    {
+      const dom = await loadTopPage('/w4-top');
+      await awaitIframeLoad(dom);
+      const result = await runWait(dom.window, 'schedule', 'load');
+      check('W4 iframe 元素被替换后仍判就绪', result.ready === true,
+        JSON.stringify(result));
+      check(
+        'W4 就绪帧是新 iframe 且 URL 为功能页',
+        result.framePath === 'top/iframe[0]' &&
+          typeof result.frameUrl === 'string' &&
+          result.frameUrl.endsWith('/frame'),
+        `framePath=${result.framePath} frameUrl=${result.frameUrl}`,
+      );
+      dom.window.close();
+    }
+    // W5：内容直接注入 #main-frame 的 div → 伪帧命中就绪。
+    {
+      const dom = await loadTopPage('/w5-top');
+      const result = await runWait(dom.window, 'schedule', 'load');
+      check('W5 内容注入 #main-frame div → ready', result.ready === true,
+        JSON.stringify(result));
+      check(
+        'W5 就绪帧是 #main-frame 伪帧',
+        result.framePath === 'top/#main-frame',
+        `framePath=${result.framePath}`,
+      );
+      dom.window.close();
+    }
+    // W6：iframe 内再套一层 iframe → 递归子帧命中就绪。
+    {
+      const dom = await loadTopPage('/w6-top');
+      await awaitIframeLoad(dom);
+      const result = await runWait(dom.window, 'schedule', 'load');
+      check('W6 嵌套 iframe → ready', result.ready === true,
+        JSON.stringify(result));
+      check(
+        'W6 就绪帧是嵌套子帧',
+        result.framePath === 'top/iframe[0]/iframe[0]',
+        `framePath=${result.framePath}`,
+      );
+      dom.window.close();
+    }
+    // W7：reload 模式，可见 loading 遮罩未消失时不得判就绪；
+    // 遮罩消失后就绪，且学期前后值记录 second → first。
+    {
+      const dom = await loadTopPage('/w7-top');
+      await awaitIframeLoad(dom);
+      const result = await runWait(dom.window, 'schedule', 'reload');
+      check('W7 遮罩消失后 → ready_after_reload',
+        result.ready === true &&
+          result.finishReason === 'ready_after_reload',
+        JSON.stringify(result));
+      check(
+        'W7 就绪被遮罩推迟（elapsedMs ≥ 800，变更在约 200ms 已发生）',
+        result.elapsedMs >= 800,
+        `elapsedMs=${result.elapsedMs}`,
+      );
+      check(
+        'W7 学期前后值 second → first',
+        result.termAtStart === 'second' && result.pageTerm === 'first',
+        `termAtStart=${result.termAtStart} pageTerm=${result.pageTerm}`,
+      );
+      dom.window.close();
+    }
+    // W8：about:blank 中间文档被写入目标表格也不得判就绪；
+    // src 导航到真实文档后才就绪。
+    {
+      const dom = await loadTopPage('/w8-top');
+      const result = await runWait(dom.window, 'schedule', 'load');
+      check('W8 空白文档不误判、真实导航后 → ready',
+        result.ready === true && result.finishReason === 'ready',
+        JSON.stringify(result));
+      check(
+        'W8 就绪帧 URL 是真实文档且耗时 ≥ 800ms（导航在 900ms）',
+        typeof result.frameUrl === 'string' &&
+          result.frameUrl.endsWith('/frame') &&
+          result.elapsedMs >= 800,
+        `frameUrl=${result.frameUrl} elapsedMs=${result.elapsedMs}`,
+      );
+      dom.window.close();
+    }
+    // W9：aria-busy 遮罩（无 .loading 类）未消失前不得判就绪。
+    {
+      const dom = await loadTopPage('/w9-top');
+      await awaitIframeLoad(dom);
+      const startedAt = Date.now();
+      const promise = runWait(dom.window, 'schedule', 'reload');
+      const iframe = dom.window.document.querySelector('#main-frame iframe');
+      setTimeout(() => {
+        iframe.contentDocument.body.innerHTML =
+          '<div class="term"><span class="active">前期</span><span>後期</span></div>' +
+          scheduleTableHtml;
+      }, 200);
+      setTimeout(() => {
+        dom.window.document.getElementById('w9-overlay').remove();
+      }, 900);
+      const result = await promise;
+      check('W9 aria-busy 遮罩消失后 → ready_after_reload',
+        result.ready === true &&
+          result.finishReason === 'ready_after_reload',
+        JSON.stringify(result));
+      check('W9 就绪被遮罩推迟（耗时 ≥ 800ms）',
+        Date.now() - startedAt >= 800,
+        `elapsed=${Date.now() - startedAt}ms`);
+      dom.window.close();
+    }
+    // W10：短文本「読み込み中」遮罩（启发式）未消失前不得判就绪。
+    {
+      const dom = await loadTopPage('/w10-top');
+      await awaitIframeLoad(dom);
+      const startedAt = Date.now();
+      const promise = runWait(dom.window, 'schedule', 'reload');
+      const iframe = dom.window.document.querySelector('#main-frame iframe');
+      setTimeout(() => {
+        iframe.contentDocument.body.innerHTML =
+          '<div class="term"><span class="active">前期</span><span>後期</span></div>' +
+          scheduleTableHtml;
+      }, 200);
+      setTimeout(() => {
+        dom.window.document.getElementById('w10-overlay').remove();
+      }, 900);
+      const result = await promise;
+      check('W10 文本遮罩消失后 → ready_after_reload',
+        result.ready === true &&
+          result.finishReason === 'ready_after_reload',
+        JSON.stringify(result));
+      check('W10 就绪被遮罩推迟（耗时 ≥ 800ms）',
+        Date.now() - startedAt >= 800,
+        `elapsed=${Date.now() - startedAt}ms`);
+      dom.window.close();
+    }
+    // A1：双向中止——abort hook 触发后 JS 立刻 resolve 并清理 hook。
+    {
+      const dom = await loadTopPage('/top-blank');
+      const startedAt = Date.now();
+      const promise = runWait(dom.window, 'schedule', 'load', {
+        waitId: 'w-abort-1',
+      });
+      setTimeout(() => {
+        const hook = dom.window.__melosAbortHooks &&
+          dom.window.__melosAbortHooks['w-abort-1'];
+        check('A1 abort hook 已注册', typeof hook === 'function');
+        hook();
+      }, 400);
+      const result = await promise;
+      check('A1 abort → finishReason aborted 且未就绪',
+        result.ready === false && result.finishReason === 'aborted',
+        JSON.stringify(result));
+      check('A1 快速返回（远小于 12s 超时）',
+        Date.now() - startedAt < 5000,
+        `elapsed=${Date.now() - startedAt}ms`);
+      check('A1 resolve 后 hook 已清理',
+        dom.window.__melosAbortHooks['w-abort-1'] === undefined);
+      dom.window.close();
+    }
+    // A2：reload 基线时机——点击前打标记能认新文档；
+    // 点击后才打标记会把新文档误标为基线、等待不得判就绪。
+    {
+      const navigateToFirst = async (dom) => {
+        const iframe = dom.window.document.querySelector('#main-frame iframe');
+        const loaded = new Promise((resolve) => {
+          const timer = setTimeout(resolve, 3000);
+          iframe.addEventListener('load', () => {
+            clearTimeout(timer);
+            resolve();
+          });
+        });
+        iframe.src = `${base}/frame-first`;
+        await loaded;
+        return iframe;
+      };
+      const domA = await loadTopPage('/top');
+      await awaitIframeLoad(domA);
+      await runBaselineMark(domA.window, 'base-a');
+      await navigateToFirst(domA);
+      const resultA = await runWait(domA.window, 'schedule', 'reload', {
+        baselineId: 'base-a',
+        skipBaselineMark: true,
+        timeoutMs: 4000,
+      });
+      check('A2(a) 点击前打基线 → ready_after_reload',
+        resultA.ready === true &&
+          resultA.finishReason === 'ready_after_reload',
+        JSON.stringify(resultA));
+      domA.window.close();
+
+      const domB = await loadTopPage('/top');
+      await awaitIframeLoad(domB);
+      await navigateToFirst(domB);
+      await runBaselineMark(domB.window, 'base-b');
+      const resultB = await runWait(domB.window, 'schedule', 'reload', {
+        baselineId: 'base-b',
+        skipBaselineMark: true,
+        timeoutMs: 2500,
+      });
+      check('A2(b) 点击后打基线误标新文档 → 超时不判就绪',
+        resultB.ready === false && resultB.finishReason === 'timeout',
+        JSON.stringify(resultB));
+      domB.window.close();
     }
   } finally {
     server.close();
@@ -439,6 +895,11 @@ await scenarioExtractionTimeout();
 await scenarioExtractionDynamic();
 await scenarioExtractionLoginPage();
 await scenarioExtractionQuietPeriod();
+await scenarioExtractionNestedDedupe();
+await scenarioExtractionBlankShell();
+await scenarioExtractionPasswordFallback();
+await scenarioExtractionUtf8Bytes();
+await scenarioExtractionSessionTimeout();
 await scenarioSnapshotSanitize();
 await scenarioSnapshotFrames();
 await scenarioMainFrameWait();

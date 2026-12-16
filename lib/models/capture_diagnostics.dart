@@ -23,6 +23,12 @@
 /// 首页 `#main-frame` portlet 的 iframe 里异步加载，抓取前的
 /// 就绪等待结论（ready/超时、就绪帧 URL）随诊断一并留存，
 /// 四态之外再细分「iframe 根本没加载出来」这一段断点。
+///
+/// 第 9 轮追加：提取诊断带顶层文档的 URL/标题（[CaptureDiagnostics]
+/// 的 pageUrl/pageTitle，深链最终落点可直接核对，不再只靠帧
+/// URL 推断）；就绪等待回传等待前后页面已选学期
+/// （[MainFrameReadiness.termAtStart]/[MainFrameReadiness.pageTerm]），
+/// 学期切换到底生效没有，诊断里一眼可辨。
 library;
 
 /// 抓取四态。
@@ -46,6 +52,7 @@ class FrameDiagnostic {
     required this.tableCount,
     required this.hitCount,
     required this.rowCount,
+    this.empty = false,
   });
 
   factory FrameDiagnostic.fromJson(Map<dynamic, dynamic> json) {
@@ -58,6 +65,7 @@ class FrameDiagnostic {
       tableCount: asInt(json['tableCount']),
       hitCount: asInt(json['hitCount']),
       rowCount: asInt(json['rowCount']),
+      empty: json['empty'] == true,
     );
   }
 
@@ -70,8 +78,13 @@ class FrameDiagnostic {
   /// 跨源不可访问（只有路径与 URL，没有文档内容）。
   final bool crossOrigin;
 
-  /// 该帧文档的 HTML 字节数（JS 字符数）。
+  /// 该帧文档的 HTML 字节数（UTF-8 真实字节，第 9 轮起
+  /// 脚本侧用 TextEncoder 计量；此前是 UTF-16 码元数）。
   final int htmlBytes;
+
+  /// 空白文档标记（第 9 轮）：about:blank/空 body 的文档不计
+  /// 有效帧、不计字节（空壳过滤，见 portal_scripts.dart）。
+  final bool empty;
 
   /// 该帧内的 table 总数。
   final int tableCount;
@@ -90,6 +103,7 @@ class FrameDiagnostic {
     'tableCount': tableCount,
     'hitCount': hitCount,
     'rowCount': rowCount,
+    'empty': empty,
   };
 }
 
@@ -110,6 +124,8 @@ class MainFrameReadiness {
     required this.framePath,
     required this.frameUrl,
     required this.frames,
+    this.pageTerm,
+    this.termAtStart,
   });
 
   /// 由等待脚本的回传值构造。
@@ -122,6 +138,8 @@ class MainFrameReadiness {
       elapsedMs: asInt(value['elapsedMs']),
       framePath: value['framePath']?.toString(),
       frameUrl: value['frameUrl']?.toString(),
+      pageTerm: value['pageTerm']?.toString(),
+      termAtStart: value['termAtStart']?.toString(),
       frames: List.unmodifiable([
         if (rawFrames is List)
           for (final frame in rawFrames)
@@ -148,6 +166,15 @@ class MainFrameReadiness {
 
   /// 候选帧（main-frame 内 iframe 优先）的等待结束时诊断。
   final List<FrameDiagnostic> frames;
+
+  /// 等待结束时页面已选学期（'first' / 'second' / null，
+  /// 第 9 轮）：reload 模式下与 [termAtStart] 对照，学期切换
+  /// 是否真的生效一眼可辨（提取诊断的 pageTerm 是提取时刻的
+  /// 同一口径，两处互为印证）。
+  final String? pageTerm;
+
+  /// 等待开始时页面已选学期（第 9 轮）。
+  final String? termAtStart;
 }
 
 /// 一次提取的完整诊断。脚本回传部分在抓取时定型；
@@ -167,6 +194,9 @@ class CaptureDiagnostics {
     required this.onLoginPage,
     required this.pageTerm,
     required this.frames,
+    this.pageUrl = '',
+    this.pageTitle = '',
+    this.hasSessionTimeout = false,
     this.rawParsedCount,
     this.filteredCount,
     this.emptyKind,
@@ -175,19 +205,31 @@ class CaptureDiagnostics {
   });
 
   /// 由提取脚本（portal_scripts.dart）的回传值构造。
+  /// 第 9 轮起脚本回传字段与整合设计的 extractPayload 对齐
+  /// （accessibleFrames / crossOriginFrames / hasPasswordInput /
+  /// frameDetails）；旧键名（accessibleFrameCount 等）保留
+  /// 兜底读取，存量测试夹具与旧构造点不破。
   factory CaptureDiagnostics.fromScriptResult(Map<dynamic, dynamic> value) {
     int asInt(Object? item) => item is num ? item.toInt() : 0;
-    final rawFrames = value['frames'];
+    final rawFrames = value['frameDetails'] ?? value['frames'];
     return CaptureDiagnostics(
       finishReason: value['finishReason']?.toString() ?? 'unknown',
       elapsedMs: asInt(value['elapsedMs']),
       totalHtmlBytes: asInt(value['totalHtmlBytes']),
-      accessibleFrameCount: asInt(value['accessibleFrameCount']),
-      crossOriginFrameCount: asInt(value['crossOriginFrameCount']),
+      accessibleFrameCount: asInt(
+        value['accessibleFrames'] ?? value['accessibleFrameCount'],
+      ),
+      crossOriginFrameCount: asInt(
+        value['crossOriginFrames'] ?? value['crossOriginFrameCount'],
+      ),
       hitContainerCount: asInt(value['hitContainerCount']),
       rawRowCount: asInt(value['rawRowCount']),
-      onLoginPage: value['onLoginPage'] == true,
+      onLoginPage:
+          value['onLoginPage'] == true || value['hasPasswordInput'] == true,
+      hasSessionTimeout: value['hasSessionTimeout'] == true,
       pageTerm: value['pageTerm']?.toString(),
+      pageUrl: value['pageUrl']?.toString() ?? '',
+      pageTitle: value['pageTitle']?.toString() ?? '',
       frames: List.unmodifiable([
         if (rawFrames is List)
           for (final frame in rawFrames)
@@ -219,13 +261,31 @@ class CaptureDiagnostics {
   final int rawRowCount;
 
   /// 页面上存在门户登录表单（会话失效时抓到的会是登录页）。
+  /// 第 9 轮起信号源为脚本的 hasPasswordInput（全局密码框
+  /// 扫描）与任一帧 URL 含 login 的合并（双识别）。
   final bool onLoginPage;
+
+  /// 页面是会话超时中间页（第 9 轮补充⑦①）：门户原位渲染
+  /// 「セッションがタイムアウト」类文案、没有密码框。与
+  /// [onLoginPage] 合并为会话过期信号：服务层据此走续期
+  /// 重试，四态判定里与登录页同级归 pageNotCaptured，
+  /// 不被误判成 structureMissing 而跳过自动重登。
+  final bool hasSessionTimeout;
 
   /// 页面当前已选学期：'first' / 'second' / null（判定不能）。
   final String? pageTerm;
 
   /// 每帧诊断。
   final List<FrameDiagnostic> frames;
+
+  /// 提取时顶层文档的 URL（去 query，第 9 轮）：深链最终把
+  /// 页面带到了哪、与就绪帧 URL 是否一致，直接可核对。
+  final String pageUrl;
+
+  /// 提取时顶层文档的标题（第 9 轮）：与 URL 一起构成深链
+  /// 落点证据。此前诊断只记帧 URL 与日志里的路径片段，
+  /// 标题从未留存。
+  final String pageTitle;
 
   /// 解析器原始产出条数（过滤前）；解析未跑或抛异常时为 0/null。
   final int? rawParsedCount;
@@ -261,7 +321,10 @@ class CaptureDiagnostics {
       hitContainerCount: hitContainerCount,
       rawRowCount: rawRowCount,
       onLoginPage: onLoginPage,
+      hasSessionTimeout: hasSessionTimeout,
       pageTerm: pageTerm,
+      pageUrl: pageUrl,
+      pageTitle: pageTitle,
       frames: frames,
       rawParsedCount: rawParsedCount ?? this.rawParsedCount,
       filteredCount: filteredCount ?? this.filteredCount,
@@ -272,13 +335,16 @@ class CaptureDiagnostics {
   }
 
   /// 一行式摘要，进 [portal] 诊断日志，与小字文案同口径对照。
+  /// pageUrl/pageTitle（第 9 轮）让深链落点在同一行里可核对。
   String get summary =>
       'finish=$finishReason elapsed=${elapsedMs}ms bytes=$totalHtmlBytes '
       'frames=$accessibleFrameCount+$crossOriginFrameCount '
       'hits=$hitContainerCount rows=$rawRowCount '
       'raw=${rawParsedCount ?? '-'} filtered=${filteredCount ?? '-'} '
       'term=${pageTerm ?? '-'} login=$onLoginPage '
-      'mainFrame=${mainFrameReady ?? '-'}';
+      'sessionTimeout=$hasSessionTimeout '
+      'mainFrame=${mainFrameReady ?? '-'} '
+      'page=$pageUrl title=$pageTitle';
 }
 
 /// 提取产物：交解析器的 HTML + 诊断。
@@ -304,7 +370,8 @@ CaptureOutcome classifyCaptureOutcome({
   final evidence = diagnostics;
   if (evidence == null ||
       evidence.totalHtmlBytes == 0 ||
-      evidence.onLoginPage) {
+      evidence.onLoginPage ||
+      evidence.hasSessionTimeout) {
     return CaptureOutcome.pageNotCaptured;
   }
   if (filteredCount > 0) return CaptureOutcome.success;

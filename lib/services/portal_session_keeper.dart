@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show Size;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -45,6 +46,12 @@ Future<SessionWarmView?> createPortalSessionWarmView() async {
     HeadlessInAppWebView(
       initialUrlRequest: URLRequest(url: WebUri(portalBaseUrl)),
       webViewEnvironment: environment,
+      // 非零逻辑视口（第 9 轮补）：此前这里没传 initialSize，
+      // 插件默认是 Size(-1, -1)（未指定）。保活视图只加载门户
+      // 首页、不跑抓取脚本，0 尺寸的定时器节流对它本身影响
+      // 有限，但与后台抓取视图（1280x800）口径统一，免得门户
+      // 脚本在未指定尺寸下走跳过渲染的分支、页面状态机异常。
+      initialSize: const Size(1280, 800),
       initialSettings: InAppWebViewSettings(javaScriptEnabled: true),
     ),
   );
