@@ -107,6 +107,38 @@ PortalPageState portalPageStateFromIndicators({
   return PortalPageState.unknown;
 }
 
+/// 可见浏览请求活动时，页面状态机是否必须禁止静默登录（第 11 轮）。
+///
+/// 第 10 轮单实例化后，常驻实例同时是用户的浏览器：用户在
+/// 可见区点门户菜单切换栏目时，壳页文档每次重载都被观察器
+/// 从零评估，而登录 portlet 的表单是壳页静态结构的一部分
+/// （与会话指标同页共存，第 10 轮已查实），会话指标却随
+/// portlet 异步渲染才出现——表单先到、指标未到的一瞬会被
+/// 报成 login。此时若照旧自动提交凭据，门户的登录流程会把
+/// 壳页重载回登录后落地页，用户刚点开的页面被当场扔掉，
+/// 表现为 1.4.11 真机的「登录后没法切换页面」。且
+/// [SilentLoginGuard.authenticated] 在每次认证成功后清零
+/// 尝试计数，这类干扰不会自限、可以每页重演。
+///
+/// 故规则：活动请求是可见浏览请求（非后台、且不是原生登录
+/// 表单提交流程——无 initialCredentials、不
+/// closeOnAuthentication）时，login 报告一律不触发静默
+/// 登录，状态机不许抢用户的方向盘。原生登录表单提交流程
+/// 的凭据提交与失败判定不受此限；后台请求与无请求待命时
+/// 也不受此限（那边没有用户在开车）。
+bool silentLoginSuppressedForVisibleBrowsing({
+  required bool hasActiveRequest,
+  required bool requestIsBackground,
+  required bool requestHasInitialCredentials,
+  required bool requestCloseOnAuthentication,
+}) {
+  if (!hasActiveRequest || requestIsBackground) return false;
+  if (requestHasInitialCredentials || requestCloseOnAuthentication) {
+    return false;
+  }
+  return true;
+}
+
 PortalPageState portalPageStateFromHtml(String html) {
   String normalized(String value) =>
       value.replaceAll(RegExp(r'\s+'), '').replaceAll('　', '');

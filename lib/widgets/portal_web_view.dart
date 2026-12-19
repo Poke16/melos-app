@@ -264,8 +264,16 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
   /// rememberPassword 时由登录分支按既有口径处理）。
   PortalSessionRequest? _request;
 
-  /// 实例当前是否移入可见区（可见请求活动时为 true）。
-  bool _portalVisible = false;
+  /// 实例当前是否移入可见区（第 11 轮起改为派生，不再单独
+  /// 存状态）：可见性是活动请求的纯函数——有活动请求且非
+  /// 后台，即在可见区。旧实现是与 _request 并行维护的独立
+  /// bool（写点在 _startRequest/_completeRequest 两处），
+  /// 一旦漏同步就会出现「页面在屏上、IgnorePointer 却还
+  /// 关着输入」一类失同步；派生后 UI 状态（Positioned 位置
+  /// 与 IgnorePointer）只由 _request 一个状态源决定，失
+  /// 同步在结构上不可能（外援 C 项 UI 状态集中化的落地：
+  /// 不另造枚举类，单一状态源 + 派生即达到同一目的）。
+  bool get _portalVisible => _request != null && !_request!.background;
 
   /// WebView 控件代数：渲染进程退出后 +1 换代重建（串行：
   /// 先置空旧 controller、收尾旧请求，才建新控件），永不
@@ -326,6 +334,17 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
   String? _lastPageState;
   Uri? _currentUrl;
   Completer<void>? _sectionLoadCompleter;
+
+  /// 栏目加载等待的导航代次与期望栏目（第 11 轮，外援 B
+  /// 项）：_onLoadStart 每来一次主帧导航 epoch +1；
+  /// loadSection 登记等待开始时的 epoch 与目标 tabId，
+  /// _onLoadStop 只在「等待之后发生过新导航、且停靠 URL
+  /// 的 tabId 与目标一致」时才完成等待。此前任何一次门户
+  /// URL 的 loadStop 都能完成它——用户点击等无关加载会误
+  /// 完成抓取的等待，让深链在错页上继续点子目标/抓错页。
+  int _navigationEpoch = 0;
+  int _sectionLoadEpoch = -1;
+  String? _sectionLoadExpectedTabId;
   Timer? _backgroundSessionTimeout;
   final _urlChanges = StreamController<Uri?>.broadcast();
 
@@ -431,7 +450,9 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
       });
     }
     if (!request.background && mounted) {
-      setState(() => _portalVisible = true);
+      // 可见性由 _request 派生（第 11 轮）：此处只需触发重建，
+      // build 会按新请求算出 Positioned/IgnorePointer。
+      setState(() {});
     }
     if (!_webViewSupported) {
       if (request.background) {
@@ -548,7 +569,8 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     if (request == null) return;
     _backgroundSessionTimeout?.cancel();
     _request = null;
-    _portalVisible = false;
+    // 可见性随 _request 派生（第 11 轮）：清掉请求即停靠，
+    // 下面的 setState 触发重建、输入状态强制复位。
     if (mounted) setState(() {});
     request.complete();
     widget.sessionController._requestFinished(request);
@@ -672,6 +694,9 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
                         onCreateWindow: _onCreateWindow,
                         onLoadStart: _onLoadStart,
                         onLoadStop: _onLoadStop,
+                        onJsAlert: _onJsAlert,
+                        onJsConfirm: _onJsConfirm,
+                        onJsPrompt: _onJsPrompt,
                         onReceivedError: _onReceivedError,
                         onRenderProcessGone: _onRenderProcessGone,
                       ),
@@ -768,7 +793,23 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
       _logDiagnostic('navigation allowed', url: uri);
       return NavigationActionPolicy.ALLOW;
     }
+    if (uri.scheme == 'about') {
+      // about:blank 是门户 iframe 的初始/过渡页（真实快照里
+      // #main-frame 的 iframe 初始即空白帧），拦掉会让帧
+      // 导航静默失效；放行（第 11 轮外援复核补充）。本回调
+      // 只看 URL 本身做决定，绝不引用任何忙碌/抓取锁状态。
+      _logDiagnostic('navigation allowed', url: uri);
+      return NavigationActionPolicy.ALLOW;
+    }
     if (uri.scheme == 'https' || uri.scheme == 'http') {
+      _logDiagnostic('navigation allowed', url: uri);
+      return NavigationActionPolicy.ALLOW;
+    }
+    if (uri.scheme == 'javascript') {
+      // 门户页内控件的 javascript: 动作是页面自身的功能
+      // （portlet 内的翻页/展开等），拦掉只会让页内操作
+      // 失效；本 WebView 只承载门户自身页面，放行（第 11
+      // 轮）。页面脚本本来就能自由执行，这不扩大任何权限。
       _logDiagnostic('navigation allowed', url: uri);
       return NavigationActionPolicy.ALLOW;
     }
@@ -789,6 +830,7 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
   }
 
   void _onLoadStart(InAppWebViewController controller, WebUri? url) {
+    _navigationEpoch++;
     _currentUrl = url;
     _urlChanges.add(url);
     _logDiagnostic('load started', url: url);
@@ -806,8 +848,15 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
   ) async {
     _logDiagnostic('load completed', url: url);
     if (url == null || !isPortalUrl(url)) return;
-    _sectionLoadCompleter?.complete();
-    _sectionLoadCompleter = null;
+    // 栏目等待只认「等待开始后发生、且落点 tabId 与目标
+    // 一致」的这次停靠（第 11 轮）：无关加载不许误完成。
+    final sectionCompleter = _sectionLoadCompleter;
+    if (sectionCompleter != null &&
+        _navigationEpoch > _sectionLoadEpoch &&
+        url.queryParameters['tabId'] == _sectionLoadExpectedTabId) {
+      _sectionLoadCompleter = null;
+      sectionCompleter.complete();
+    }
     _lastPageState = null;
     await controller.evaluateJavascript(
       source: _pageObserver.replaceFirst('__BRIDGE_TOKEN__', _bridgeToken),
@@ -820,6 +869,35 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     );
   }
 
+  /// JS 对话框只记日志、不接管（第 11 轮，H6 保险）：门户页
+  /// 的 alert/confirm/prompt 一律交回平台默认对话框
+  /// （handledByClient: false）。此前未挂任何处理器，Windows
+  /// 插件的默认行为无日志可查；挂上后留痕且保证不吞——若某
+  /// 个菜单动作依赖 confirm 返回值，默认对话框能正常回话。
+  Future<JsAlertResponse?> _onJsAlert(
+    InAppWebViewController controller,
+    JsAlertRequest request,
+  ) async {
+    _logDiagnostic('js alert passthrough', url: _currentUrl);
+    return JsAlertResponse(handledByClient: false);
+  }
+
+  Future<JsConfirmResponse?> _onJsConfirm(
+    InAppWebViewController controller,
+    JsConfirmRequest request,
+  ) async {
+    _logDiagnostic('js confirm passthrough', url: _currentUrl);
+    return JsConfirmResponse(handledByClient: false);
+  }
+
+  Future<JsPromptResponse?> _onJsPrompt(
+    InAppWebViewController controller,
+    JsPromptRequest request,
+  ) async {
+    _logDiagnostic('js prompt passthrough', url: _currentUrl);
+    return JsPromptResponse(handledByClient: false);
+  }
+
   void _onReceivedError(
     InAppWebViewController controller,
     WebResourceRequest request,
@@ -827,6 +905,16 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
   ) {
     _logDiagnostic('load error', url: request.url);
     if (request.isForMainFrame == true) {
+      // 主帧加载被中止/失败时 onLoadStop 永不来：立刻解开
+      // 栏目加载等待（第 11 轮，外援 B 项），别空等满 20
+      // 秒超时；后续 clickChild 命中不到目标会自然降级，
+      // 调度器槽位则由请求收尾路径释放，不会被这个等待
+      // 永久占住（20 秒超时仍在，作为最后看门狗）。
+      final sectionCompleter = _sectionLoadCompleter;
+      if (sectionCompleter != null) {
+        _sectionLoadCompleter = null;
+        sectionCompleter.complete();
+      }
       if (_backgroundSession) {
         unawaited(_finishBackgroundSession());
       } else {
@@ -963,6 +1051,48 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
             widget.onSessionExpired?.call();
             _completeRequest();
           }
+          return null;
+        }
+
+        // 可见浏览中禁止状态机抢方向盘（第 11 轮）：用户正在
+        // 门户页里点菜单切换页面时，壳页重载的瞬时 login
+        // 报告（表单先到、会话指标未到）不许触发凭据提交——
+        // 门户登录流程会把壳页重载回落地页，用户刚点开的
+        // 页面被扔掉，真机表现为「登录后没法切换页面」。
+        // 会话标记在此作废，留给后续后台请求重新判定；真
+        // 过期时门户自己的登录表单就在页内，用户手动登录
+        // 由既有凭据监听器捕获落盘。判定函数与理由见
+        // portal_auth.dart 的 silentLoginSuppressedForVisibleBrowsing。
+        final activeRequest = _request;
+        if (silentLoginSuppressedForVisibleBrowsing(
+          hasActiveRequest: activeRequest != null,
+          requestIsBackground: activeRequest?.background ?? true,
+          requestHasInitialCredentials:
+              activeRequest?.initialCredentials != null,
+          requestCloseOnAuthentication:
+              activeRequest?.closeOnAuthentication ?? false,
+        )) {
+          _authenticated = false;
+          _lastAuthenticatedAt = null;
+          _logDiagnostic(
+            'login state ignored during visible browsing',
+            url: url,
+          );
+          return null;
+        }
+
+        // 瞬时误报防抖（第 11 轮）：后台/待命路径同样可能撞上
+        // 同一瞬时 login 报告。等 800ms，期间已认证报告到达
+        // （状态翻转）、或请求已被替换/结束时，本次报告按
+        // 瞬时误报丢弃，不提交凭据；800ms 后仍是 login 且
+        // 仍未认证，才是真登录页，照旧静默登录。
+        final requestAtReport = _request;
+        await Future<void>.delayed(const Duration(milliseconds: 800));
+        if (!mounted ||
+            _authenticated ||
+            _silentLoginInProgress ||
+            _lastPageState != PortalPageState.login.name ||
+            !identical(_request, requestAtReport)) {
           return null;
         }
 
@@ -1105,6 +1235,18 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     }
   }
 
+  /// 请求是否已被取代或取消（第 11 轮，H3 竞态守卫）：
+  /// 深链/抓取/导出是多步异步流水线，每一步之间都要查。
+  /// 请求被前台抢占或令牌取消后，迟到的续段不许再往页里
+  /// 注入脚本或点击元素（点栏目菜单、切学期标签）——控制
+  /// 权已经交到用户手里，再动页面就是跟用户打架。此前只有
+  /// 产物投递前的 identical 守卫，拦得住投递、拦不住这些
+  /// 页内副作用（本轮核实坐实：第 10 轮的取消路径本身不做
+  /// 收尾导航，但被取消流水线的续段仍会把学期标签点掉）。
+  bool _requestSuperseded(PortalSessionRequest? request) =>
+      !identical(_request, request) ||
+      (request?.taskToken?.isCancelled ?? false);
+
   Future<void> _openInitialFunction() async {
     final request = _request;
     final function = request?.function;
@@ -1118,6 +1260,8 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
       navigationTimedOut = true;
       _logDiagnostic('deep-link timeout', url: _currentUrl);
     }
+    // 深链期间请求被抢占/取消：不再进入抓取（第 11 轮）。
+    if (_requestSuperseded(request)) return;
     // 课表抓取不再以深链「到达」为前置条件（第 6 轮）：
     // 标题校验是精确字符串匹配，真实页面标题多一个后缀就会误判
     // 未到达，而数据可能已经在屏。课表解析器对页面结构有
@@ -1377,10 +1521,13 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
       target: 'schedule',
       mode: 'load',
     );
+    // 等待期间被抢占/取消：不再往下动页面（第 11 轮）。
+    if (_requestSuperseded(request)) return false;
     // 切换学期之前先打基线（第 9 轮整合衔接点①）：顺序固定
     // 为 打基线 → 触发切换 → 轮询观察。基线注入失败时 reload
     // 等待退回自打基线（等待启动瞬间打），语义稍弱但不阻塞。
     final baselineId = await _prepareReloadBaseline();
+    if (_requestSuperseded(request)) return false;
     final didSwitch = await _selectCurrentTerm(term);
     if (didSwitch == null) {
       // controller 已消失（控件换代重建）才进这里，属真失败。
@@ -1398,6 +1545,7 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
         skipBaselineMark: baselineId != null,
         baselineId: baselineId,
       );
+      if (_requestSuperseded(request)) return false;
     }
     final extraction = await _runExtraction(target: 'schedule');
     if (extraction == null) return false;
@@ -1411,6 +1559,7 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
 
   Future<bool> _captureFunctionContent() async {
     final request = _request;
+    if (_requestSuperseded(request)) return false;
     final extraction = await _runExtraction(target: 'function');
     if (extraction == null) return false;
     if (!identical(_request, request)) return false;
@@ -1525,6 +1674,9 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
         );
       } else {
         for (final function in request.exportTargets) {
+          // 每个目标之间查取代/取消（第 11 轮）：导出被抢占
+          // 后不再逐个深链动页面。
+          if (_requestSuperseded(request)) return;
           try {
             await PortalDeepLinker().open(function, this);
           } on Exception {
@@ -1694,7 +1846,9 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
         }
         return {ok: true, clicked: true};
       ''',
-            arguments: {'target': term == AcademicTerm.first ? 'first' : 'second'},
+            arguments: {
+              'target': term == AcademicTerm.first ? 'first' : 'second',
+            },
             // Dart 侧 10 秒兜底（第 8 轮）：页面导航销毁脚本上下文时
             // Future 可能永不完成，按脚本失败处理（下方口径不变）。
           )
@@ -1742,6 +1896,8 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     }
     final completer = Completer<void>();
     _sectionLoadCompleter = completer;
+    _sectionLoadEpoch = _navigationEpoch;
+    _sectionLoadExpectedTabId = tabId;
     try {
       // 先在门户外壳内点原生菜单（第 10 轮）：栏目切换优先点
       // 壳页自己的菜单元素，导航由门户自己的链接/表单提交
@@ -1760,6 +1916,7 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     } finally {
       if (identical(_sectionLoadCompleter, completer)) {
         _sectionLoadCompleter = null;
+        _sectionLoadExpectedTabId = null;
       }
     }
   }
@@ -1772,6 +1929,9 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
     // 单发判定，两种正常时序都会被误判为「点不到」而放弃深链，
     // 抓取根本不启动。改为最多等约 6 秒，命中唯一元素立即点。
     for (var attempt = 0; attempt < 24; attempt++) {
+      // 请求被取消/取代后立即停手：继续轮询点击只会去点
+      // 用户已经接管的页面（第 11 轮）。
+      if (_request?.taskToken?.isCancelled ?? false) return false;
       if (await _clickChildOnce(target)) return true;
       if (!mounted) return false;
       await Future<void>.delayed(const Duration(milliseconds: 250));

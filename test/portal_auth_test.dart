@@ -100,6 +100,64 @@ void main() {
     );
   });
 
+  // 第 11 轮：可见浏览请求活动时禁止静默登录。单实例化后
+  // 常驻实例就是用户的浏览器，用户点门户菜单切换栏目时壳
+  // 页重载的瞬时 login 报告（表单先到、会话指标未到）若触
+  // 发凭据提交，门户登录流程会把壳页重载回落地页——真机
+  // 1.4.11「登录后没法切换页面」。原生登录表单提交流程
+  // （带凭据/认证后即关）与后台请求不受此限。
+  test('silent login is suppressed only during visible browsing', () {
+    // 可见浏览（ポータルを開く/功能页浏览）：必须禁止。
+    expect(
+      silentLoginSuppressedForVisibleBrowsing(
+        hasActiveRequest: true,
+        requestIsBackground: false,
+        requestHasInitialCredentials: false,
+        requestCloseOnAuthentication: false,
+      ),
+      isTrue,
+    );
+    // 后台请求（抓取/静默登录/导出）：不禁止。
+    expect(
+      silentLoginSuppressedForVisibleBrowsing(
+        hasActiveRequest: true,
+        requestIsBackground: true,
+        requestHasInitialCredentials: false,
+        requestCloseOnAuthentication: false,
+      ),
+      isFalse,
+    );
+    // 无活动请求（常驻待命）：不禁止。
+    expect(
+      silentLoginSuppressedForVisibleBrowsing(
+        hasActiveRequest: false,
+        requestIsBackground: false,
+        requestHasInitialCredentials: false,
+        requestCloseOnAuthentication: false,
+      ),
+      isFalse,
+    );
+    // 原生登录表单提交流程：带凭据或认证后即关，都不禁止。
+    expect(
+      silentLoginSuppressedForVisibleBrowsing(
+        hasActiveRequest: true,
+        requestIsBackground: false,
+        requestHasInitialCredentials: true,
+        requestCloseOnAuthentication: false,
+      ),
+      isFalse,
+    );
+    expect(
+      silentLoginSuppressedForVisibleBrowsing(
+        hasActiveRequest: true,
+        requestIsBackground: false,
+        requestHasInitialCredentials: false,
+        requestCloseOnAuthentication: true,
+      ),
+      isFalse,
+    );
+  });
+
   test('normalizes whitespace when matching active-session indicators', () {
     expect(
       portalPageStateFromHtml('<header>残 り 約 12 分</header>'),
