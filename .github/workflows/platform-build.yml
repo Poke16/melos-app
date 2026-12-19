@@ -1,0 +1,90 @@
+name: Platform builds
+
+on:
+  push:
+    branches:
+      - "**"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Analyze and test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.3"
+          channel: stable
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+
+  build-windows:
+    name: Windows x64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install unzip for Flutter setup
+        run: choco install unzip --no-progress -y
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.3"
+          channel: stable
+      - run: flutter pub get
+      - run: flutter build windows --release
+      - name: Package Windows bundle
+        run: Compress-Archive -Path build/windows/x64/runner/Release -DestinationPath build/melos-app-windows-x64.zip -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: melos-app-windows-x64
+          path: build/melos-app-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  build-android:
+    name: Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.3"
+          channel: stable
+      - run: flutter pub get
+      - run: flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: melos-app-android-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  build-ios:
+    name: iOS (unsigned)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.3"
+          channel: stable
+      - run: flutter pub get
+      - run: cd ios && pod install --repo-update
+      - run: flutter build ios --release --no-codesign
+      - name: Package unsigned iOS app
+        run: ditto -c -k --sequesterRsrc --keepParent build/ios/iphoneos/Runner.app build/melos-app-ios-unsigned.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: melos-app-ios-unsigned
+          path: build/melos-app-ios-unsigned.zip
+          if-no-files-found: error
+          retention-days: 7

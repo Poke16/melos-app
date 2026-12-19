@@ -6,12 +6,17 @@ plugins {
 
 android {
     namespace = "com.example.melos_app"
-    compileSdk = flutter.compileSdkVersion
+    // flutter_local_notifications 23.x が依存する androidx.core:core(-ktx):1.19.0 は
+    // compileSdk 37 以上を要求するため、Flutter SDK の既定値（36）から上書きする。
+    // targetSdk / minSdk は変更しない（compileSdk のみの引き上げで十分）。
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        // flutter_local_notifications が core library desugaring を要求する。
+        isCoreLibraryDesugaringEnabled = true
     }
 
     defaultConfig {
@@ -36,6 +41,10 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
+}
+
+dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
 }
 
 kotlin {

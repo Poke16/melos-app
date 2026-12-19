@@ -4,31 +4,58 @@
 // 注意：原稿自带的 main() 自测存在空安全编译错误，
 // 已改写为 test 框架断言测试，不再保留 main()。
 
-enum AccessType {
-  jsClick,
-  external,
-  noPermission,
-}
+enum AccessType { jsClick, external, noPermission }
 
 class PortalFunction {
   final String tabId;
   final String sectionName;
   final String name;
+  final String childTarget;
+  final String arrivalTitle;
   final AccessType access;
   final String? externalUrl;
+  final bool isReadOnly;
 
   const PortalFunction({
     required this.tabId,
     required this.sectionName,
     required this.name,
+    String? childTarget,
+    String? arrivalTitle,
     required this.access,
     this.externalUrl,
-  });
+    this.isReadOnly = false,
+  }) : childTarget = childTarget ?? name,
+       arrivalTitle = arrivalTitle ?? name;
 }
 
 /// 校园门户主页
 const String portalBaseUrl =
     'https://melos-s.nagoya-ku.ac.jp/campusweb/campusportal.do';
+
+String portalSectionUrl(String tabId) =>
+    '$portalBaseUrl?page=main&tabId=$tabId';
+
+/// tabId → 门户壳页顶部菜单的栏目名（第 10 轮）。
+///
+/// 导航口径变更：栏目切换优先在门户外壳内点原生菜单（保留
+/// 门户自己的 POST/flow 状态），loadSection 先按这个名字在
+/// 页内找唯一可点击元素点它；只有找不到菜单元素时才退回
+/// [portalSectionUrl]（门户自己公布的栏目地址，非拼造深链）。
+/// 数据来自下方导航表本身，不另立一份名单。
+String? portalSectionNameForTab(String tabId) {
+  for (final function in portalFunctions) {
+    if (function.tabId == tabId) return function.sectionName;
+  }
+  return null;
+}
+
+bool isPortalUrl(Uri url) {
+  final pathWithoutParameters = url.path.split(';').first;
+  return url.scheme == 'https' &&
+      url.host == 'melos-s.nagoya-ku.ac.jp' &&
+      pathWithoutParameters.endsWith('/campusportal.do');
+}
 
 /// 校园门户功能导航表
 const List<PortalFunction> portalFunctions = [
@@ -38,6 +65,7 @@ const List<PortalFunction> portalFunctions = [
     sectionName: '学生情報',
     name: '学生カルテ',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
   PortalFunction(
     tabId: 'gk',
@@ -52,12 +80,14 @@ const List<PortalFunction> portalFunctions = [
     sectionName: '履修',
     name: '履修登録状況照会',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
   PortalFunction(
     tabId: 'rs',
     sectionName: '履修',
     name: '授業ポートフォリオ',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
   PortalFunction(
     tabId: 'rs',
@@ -70,6 +100,7 @@ const List<PortalFunction> portalFunctions = [
     sectionName: '履修',
     name: '事前登録照会',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
   PortalFunction(
     tabId: 'rs',
@@ -102,12 +133,14 @@ const List<PortalFunction> portalFunctions = [
     sectionName: '履修',
     name: '自己判定',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
   PortalFunction(
     tabId: 'rs',
     sectionName: '履修',
-    name: '资格自己判定',
+    name: '資格自己判定',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
 
   // 出欠 aa
@@ -116,6 +149,7 @@ const List<PortalFunction> portalFunctions = [
     sectionName: '出欠',
     name: '出欠状況参照',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
 
   // 試験・成績 si
@@ -124,32 +158,36 @@ const List<PortalFunction> portalFunctions = [
     sectionName: '試験・成績',
     name: '期末試験時間割照会',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
   PortalFunction(
     tabId: 'si',
     sectionName: '試験・成績',
     name: '単位修得状況照会',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
 
   // 休補 kh
   PortalFunction(
     tabId: 'kh',
-    sectionName: '休補',
+    sectionName: '休補・スケジュール',
     name: 'スケジュール管理',
     access: AccessType.jsClick,
   ),
   PortalFunction(
     tabId: 'kh',
-    sectionName: '休補',
+    sectionName: '休補・スケジュール',
     name: '休講補講参照',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
   PortalFunction(
     tabId: 'kh',
-    sectionName: '休補',
+    sectionName: '休補・スケジュール',
     name: '施設利用状況参照',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
 
   // シラバス sb
@@ -158,6 +196,7 @@ const List<PortalFunction> portalFunctions = [
     sectionName: 'シラバス',
     name: 'シラバス参照',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
 
   // アンケート en
@@ -174,18 +213,21 @@ const List<PortalFunction> portalFunctions = [
     sectionName: '掲示板',
     name: '新着掲示',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
   PortalFunction(
     tabId: 'kj',
     sectionName: '掲示板',
     name: '掲示板',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
   PortalFunction(
     tabId: 'kj',
     sectionName: '掲示板',
     name: '行事予定',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
 
   // 就職 re
@@ -200,12 +242,14 @@ const List<PortalFunction> portalFunctions = [
     sectionName: '就職',
     name: '企業照会',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
   PortalFunction(
     tabId: 're',
     sectionName: '就職',
     name: '卒業生照会',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
   PortalFunction(
     tabId: 're',
@@ -238,6 +282,7 @@ const List<PortalFunction> portalFunctions = [
     sectionName: '面談予約',
     name: '面談予約参照',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
 
   // お役立ち機能 ot
@@ -252,6 +297,7 @@ const List<PortalFunction> portalFunctions = [
     sectionName: 'お役立ち機能',
     name: 'ダウンロードセンター',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
   PortalFunction(
     tabId: 'ot',
@@ -264,12 +310,23 @@ const List<PortalFunction> portalFunctions = [
     sectionName: 'お役立ち機能',
     name: 'FAQ',
     access: AccessType.jsClick,
+    isReadOnly: true,
   ),
   PortalFunction(
     tabId: 'ot',
     sectionName: 'お役立ち機能',
     name: 'パスワード変更',
     access: AccessType.jsClick,
+  ),
+];
+
+/// 门户内点击后会离开门户域名的功能；目标 URL 由门户自身提供。
+const List<PortalFunction> externalPortalFunctions = [
+  PortalFunction(
+    tabId: 're',
+    sectionName: '就職',
+    name: '求人検索',
+    access: AccessType.external,
   ),
 ];
 
@@ -288,34 +345,30 @@ List<Step> navSteps(PortalFunction fn) {
   switch (fn.access) {
     case AccessType.jsClick:
       return [
-        Step(
-          '打开栏目地址：'
-          '$portalBaseUrl?page=main&tabId=${fn.tabId}',
-        ),
-        Step('在页面内点击子功能：${fn.name}'),
-        Step('校验页面标题等于：${fn.name}'),
+        Step('打开栏目地址：${portalSectionUrl(fn.tabId)}'),
+        Step('在页面内点击子功能：${fn.childTarget}'),
+        Step('校验页面标题等于：${fn.arrivalTitle}'),
       ];
 
     case AccessType.external:
-      if (fn.externalUrl == null || fn.externalUrl!.isEmpty) {
-        throw ArgumentError(
-          '外部功能 ${fn.name} 必须提供 externalUrl',
-        );
+      final url = fn.externalUrl;
+      if (url != null && url.isNotEmpty) {
+        return [Step('打开外部地址：$url')];
       }
       return [
-        Step('打开外部地址：${fn.externalUrl}'),
+        Step('打开栏目地址：${portalSectionUrl(fn.tabId)}'),
+        Step('点击门户中的外部功能：${fn.childTarget}'),
+        Step('标识外部网站：${fn.name}'),
       ];
 
     case AccessType.noPermission:
-      return [
-        Step('提示无权限：${fn.name}'),
-      ];
+      return [Step('提示无权限：${fn.name}')];
   }
 }
 
 /// 按功能名称查找
 PortalFunction? findFunction(String name) {
-  for (final fn in portalFunctions) {
+  for (final fn in [...portalFunctions, ...externalPortalFunctions]) {
     if (fn.name == name) {
       return fn;
     }

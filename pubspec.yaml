@@ -1,7 +1,7 @@
 name: melos_app
 description: An unofficial MELOS student portal app skeleton.
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.4.12+18
 
 environment:
   sdk: ^3.8.0
@@ -9,6 +9,12 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  html: ^0.15.8
+  flutter_inappwebview: ^6.1.5
+  flutter_secure_storage: ^11.2.0
+  path_provider: ^2.1.5
+  shared_preferences: ^2.5.6
+  flutter_local_notifications: ^23.0.4
 dev_dependencies:
   flutter_test:
     sdk: flutter
