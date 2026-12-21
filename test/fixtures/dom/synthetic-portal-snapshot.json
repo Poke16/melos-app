@@ -1,0 +1,28 @@
+{
+  "label": "synthetic-portal-snapshot",
+  "synthetic": true,
+  "note": "人工构造的模拟门户页经真实快照脚本脱敏的产物，只验证流水线，不冒充真实门户页面。真实夹具待真登录导出后另行填充。",
+  "snapshot": {
+    "format": "melos-dom-snapshot-1",
+    "frameCount": 2,
+    "frames": [
+      {
+        "framePath": "top",
+        "url": "https://melos-s.nagoya-ku.ac.jp/campusweb/campusportal.do",
+        "tableCount": 0,
+        "html": "<html><head></head><body><div id=\"header\">文文文ー文文</div></body></html>"
+      },
+      {
+        "framePath": "top/iframe[0]",
+        "url": "nullblank",
+        "tableCount": 2,
+        "html": "<html><head></head><body>\n      <div class=\"term\"><span>前期</span><span class=\"active\">後期</span></div>\n      <table class=\"schedule\">\n        <tbody><tr><th></th><th>月</th><th>火</th><th>水</th><th>木</th><th>金</th><th>土</th></tr>\n        <tr><th>1限</th><td>00000<br>文文文<br>文文文文</td><td></td><td>00000<br>文文<br>文文文</td><td></td><td></td><td></td></tr>\n        <tr><th>2限</th><td></td><td>00000<br>文文<br>文木文</td><td></td><td></td><td></td><td></td></tr>\n      </tbody></table>\n      <table class=\"notices\">\n        <tbody><tr><th>日付</th><th>タイトル</th><th>文文</th></tr>\n        <tr><td>0000/00/00</td><td>休講文お知らせ</td><td>文文文文休講文文</td></tr>\n        <tr><td>0000/00/00</td><td>教室変更文文文文</td><td>文文文文文文文文文文文</td></tr>\n      </tbody></table>\n    </body></html>"
+      }
+    ]
+  },
+  "expectations": {
+    "noticesMin": 2,
+    "scheduleMin": 3,
+    "scheduleTerm": "second"
+  }
+}
