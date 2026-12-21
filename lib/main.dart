@@ -562,13 +562,30 @@ String? captureStatusText(CaptureStatus status, AppCopy copy) {
   }
 }
 
-/// 失败原因代码 → 用户可读文案（第 10 轮）。复合原因
-/// （navigation_not_arrived+capture_empty 等）取第一段判定
-/// ——第一段是最先命中的断点。映射不上的返回 null，沿用
-/// 原因代码原文的既有口径（如 parse_failed 的解析器消息）。
+/// 失败原因代码 → 用户可读文案（第 10 轮；第 12 轮改全段
+/// 翻译）。复合原因（navigation_not_arrived+capture_empty
+/// 等）逐段翻译、以「＋」连接全量显示——旧实现只取第一段，
+/// 第二段（page_not_ready/capture_script_failed/capture_empty
+/// 之一）才是提取级的真断点，真机上却永远看不到。译不出的
+/// 段保留原因代码原文（诊断口径优先，与 [portal] 日志同
+/// 口径）；全段都译不出时返回 null，沿用原因代码原文的
+/// 既有口径（如 parse_failed 的解析器消息）。
 String? _captureReasonLabel(String? reason, AppCopy copy) {
   if (reason == null) return null;
-  switch (reason.split('+').first) {
+  final labels = <String>[];
+  var anyTranslated = false;
+  for (final segment in reason.split('+')) {
+    final label = _captureReasonSegmentLabel(segment, copy);
+    if (label != null) anyTranslated = true;
+    labels.add(label ?? segment);
+  }
+  if (!anyTranslated) return null;
+  return labels.join('＋');
+}
+
+/// 单段失败原因代码 → 用户可读文案；映射不上返回 null。
+String? _captureReasonSegmentLabel(String segment, AppCopy copy) {
+  switch (segment) {
     case 'login_page':
       return copy.captureReasonLogin;
     case 'session_expired':
@@ -619,15 +636,27 @@ class _CaptureStatusLine extends StatelessWidget {
     final text = captureStatusText(status, copy);
     if (text == null) return const SizedBox.shrink();
     final theme = Theme.of(context);
+    final style = theme.textTheme.bodySmall?.copyWith(
+      color: status.phase == CapturePhase.failed
+          ? theme.colorScheme.error
+          : theme.colorScheme.onSurfaceVariant,
+    );
+    // 失败且带帧级诊断时，原因行下一行附诊断摘要（第 12
+    // 轮）：finish/frames/hits/bytes/mainFrame/pageTerm 一行
+    // 读全，下一轮真机复测不用再靠猜断点在哪一级。
+    final diagnostics = status.phase == CapturePhase.failed
+        ? status.diagnostics
+        : null;
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
-      child: Text(
-        text,
-        style: theme.textTheme.bodySmall?.copyWith(
-          color: status.phase == CapturePhase.failed
-              ? theme.colorScheme.error
-              : theme.colorScheme.onSurfaceVariant,
-        ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(text, style: style),
+          if (diagnostics != null)
+            Text(diagnostics.summary, style: style),
+        ],
       ),
     );
   }
@@ -1426,7 +1455,10 @@ class _MelosAppState extends State<MelosApp> {
             ),
           );
           final results = exported;
-          if (results != null) _showExportResults(results);
+          // 结果回调没来（请求被取代等）时也给一条失败提示
+          // （第 12 轮）：旧实现静默收尾，用户点了导出却无
+          // 弹窗无提示、无从知道发生了什么。
+          _showExportResults(results ?? const []);
         },
       );
     } on Exception {
@@ -1469,7 +1501,8 @@ class _MelosAppState extends State<MelosApp> {
           (entry) =>
               '${entry.label.isEmpty ? '' : '${entry.label}\n'}'
               '保存しました\n${entry.filePath}\n'
-              'フレーム数：${entry.frameCount}',
+              'フレーム数：${entry.frameCount}'
+              '${entry.usedCurrentPageFallback ? '\n※ 対象ページに到達できなかったため、現在表示中のページを保存しました' : ''}',
         )
         .join('\n\n');
     unawaited(

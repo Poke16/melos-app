@@ -916,6 +916,163 @@ async function scenarioMainFrameWait() {
   }
 }
 
+// ---------- 第 12 轮：点击优先序 / 到达标题等待 / td 时段 ----------
+//
+// portalClickTargetFunctionBody / portalTitleWaitFunctionBody
+// 与其他脚本同样从 Dart 源码原样抽出。jsdom 无布局，
+// getClientRects 恒为空数组——patchVisibility 按 hidden /
+// display:none 给等价实现，生产脚本的可见性口径不变。
+
+const clickBody = extractBody('portalClickTargetFunctionBody');
+const titleWaitBody = extractBody('portalTitleWaitFunctionBody');
+
+function patchVisibility(window) {
+  window.Element.prototype.getClientRects = function () {
+    if (this.hidden) return [];
+    if (this.style && this.style.display === 'none') return [];
+    return [{ x: 0, y: 0, width: 10, height: 10 }];
+  };
+}
+
+async function runClick(window, target) {
+  const prelude = `const target = ${JSON.stringify(target)};`;
+  return window.eval(`(async () => { ${prelude}\n${clickBody} })()`);
+}
+
+async function runTitleWait(window, title, timeoutMs) {
+  const prelude =
+    `const title = ${JSON.stringify(title)};` +
+    `const timeoutMs = ${timeoutMs};`;
+  return window.eval(`(async () => { ${prelude}\n${titleWaitBody} })()`);
+}
+
+async function scenarioClickPriority() {
+  console.log('C1 点击：同名多处按优先序点主文档菜单容器，count 报总数');
+  const window = makeWindow(
+    '<html><body>' +
+      '<div class="favorite"><a id="side" href="#">履修登録状況照会</a></div>' +
+      '<nav class="submenu"><a id="menu" href="#">履修登録状況照会</a></nav>' +
+      '<iframe></iframe>' +
+      '</body></html>',
+  );
+  patchVisibility(window);
+  const frameDoc = setIframeContent(
+    window,
+    '<html><body><a id="frame" href="#">履修登録状況照会</a></body></html>',
+  );
+  patchVisibility(frameDoc.defaultView);
+  let clickedId = null;
+  const record = (event) => {
+    clickedId = event.target.id;
+  };
+  window.document.getElementById('side').addEventListener('click', record);
+  window.document.getElementById('menu').addEventListener('click', record);
+  frameDoc.getElementById('frame').addEventListener('click', record);
+  const result = await runClick(window, '履修登録状況照会');
+  check('clicked=true', result.clicked === true);
+  check('count=3（命中总数进诊断）', result.count === 3,
+    `count=${result.count}`);
+  check('点的是主文档菜单容器里的链接（压过先出现的侧栏与 iframe）',
+    clickedId === 'menu', `clicked=${clickedId}`);
+}
+
+async function scenarioClickWrapperDedupe() {
+  console.log('C2 点击：祖先包装去重，点内层元素');
+  const window = makeWindow(
+    '<html><body><div id="wrap" onclick="void(0)">' +
+      '<a id="inner" href="#">事前登録照会</a></div></body></html>',
+  );
+  patchVisibility(window);
+  let clickedId = null;
+  window.document.addEventListener('click', (event) => {
+    clickedId = event.target.id;
+  });
+  const result = await runClick(window, '事前登録照会');
+  check('clicked=true', result.clicked === true);
+  check('count=2（外层 div 与内层 a 都算命中）', result.count === 2,
+    `count=${result.count}`);
+  check('实际点的是内层 a', clickedId === 'inner',
+    `clicked=${clickedId}`);
+}
+
+async function scenarioClickNoMatch() {
+  console.log('C3 点击：无同名元素 → clicked=false、count=0');
+  const window = makeWindow(
+    '<html><body><a href="#">別の機能</a></body></html>',
+  );
+  patchVisibility(window);
+  const result = await runClick(window, '履修登録状況照会');
+  check('clicked=false', result.clicked === false);
+  check('count=0', result.count === 0);
+}
+
+async function scenarioTitleSuffix() {
+  console.log('T1 标题等待：iframe title 带 [CampusSquare] 后缀 → 到达');
+  const window = makeWindow(
+    '<html><head><title>ポータル</title></head>' +
+      '<body><iframe></iframe></body></html>',
+  );
+  patchVisibility(window);
+  const frameDoc = setIframeContent(
+    window,
+    '<html><head><title>履修登録状況照会 [CampusSquare]</title></head>' +
+      '<body><p>機能ページ本文</p></body></html>',
+  );
+  patchVisibility(frameDoc.defaultView);
+  const ok = await runTitleWait(window, '履修登録状況照会', 1000);
+  check('后缀剥掉后精确命中 → true', ok === true);
+}
+
+async function scenarioTitleStaticBar() {
+  console.log('T2 标题等待：iframe 内静态标题栏（非标题标签）→ 到达');
+  const window = makeWindow(
+    '<html><head><title>ポータル</title></head>' +
+      '<body><iframe></iframe></body></html>',
+  );
+  patchVisibility(window);
+  const frameDoc = setIframeContent(
+    window,
+    '<html><head><title>機能ページ</title></head><body>' +
+      '<div class="portlet-header-x">履修登録状況照会</div>' +
+      '<p>ほかの本文テキストがここに入ります</p></body></html>',
+  );
+  patchVisibility(frameDoc.defaultView);
+  const ok = await runTitleWait(window, '履修登録状況照会', 1000);
+  check('静态标题栏命中 → true', ok === true);
+}
+
+async function scenarioTitleLinkOnly() {
+  console.log('T3 标题等待：只有同名链接（含其包装层）→ 不误判到达');
+  const window = makeWindow(
+    '<html><head><title>ポータル</title></head><body>' +
+      '<ul><li><a href="#">履修登録状況照会</a></li></ul>' +
+      '</body></html>',
+  );
+  patchVisibility(window);
+  const ok = await runTitleWait(window, '履修登録状況照会', 600);
+  check('链接与其包装层都不算标题 → false', ok === false);
+}
+
+async function scenarioExtractionTdPeriods() {
+  console.log('E6 提取：时段格为 td、星期为全称的课表 → 命中');
+  const window = makeWindow(
+    '<html><body><div>ポータル</div><iframe></iframe></body></html>',
+  );
+  setIframeContent(
+    window,
+    '<html><body><table class="schedule">' +
+      '<tr><td></td><td>月曜日</td><td>火曜日</td><td>水曜日</td>' +
+      '<td>木曜日</td><td>金曜日</td><td>土曜日</td></tr>' +
+      '<tr><td>1限</td><td>経済学</td><td></td><td></td><td></td>' +
+      '<td></td><td></td></tr>' +
+      '</table></body></html>',
+  );
+  const result = await runExtraction(window, { target: 'schedule' });
+  check('命中容器 1 个', result.hitContainerCount === 1,
+    `hitContainerCount=${result.hitContainerCount}`);
+  check('回传 HTML 含课表', result.html.includes('経済学'));
+}
+
 await scenarioExtractionIframeHit();
 await scenarioExtractionTimeout();
 await scenarioExtractionDynamic();
@@ -930,6 +1087,13 @@ await scenarioExtractionFunctionNoFallback();
 await scenarioSnapshotSanitize();
 await scenarioSnapshotFrames();
 await scenarioMainFrameWait();
+await scenarioClickPriority();
+await scenarioClickWrapperDedupe();
+await scenarioClickNoMatch();
+await scenarioTitleSuffix();
+await scenarioTitleStaticBar();
+await scenarioTitleLinkOnly();
+await scenarioExtractionTdPeriods();
 
 if (process.argv.includes('--write-fixture')) {
   const fixture = await buildSyntheticFixture();

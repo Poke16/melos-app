@@ -26,6 +26,7 @@ class PortalStructureExportResult {
     required this.filePath,
     required this.frameCount,
     required this.json,
+    this.usedCurrentPageFallback = false,
   });
 
   /// 目标功能名（当前页导出时为空）。
@@ -33,6 +34,11 @@ class PortalStructureExportResult {
   final String filePath;
   final int frameCount;
   final String json;
+
+  /// 深链未到达目标功能页、快照拍的是当时显示中的页面时
+  /// 为 true（第 12 轮）：结果弹窗据此注明，免得把外壳页
+  /// 快照误当成功能页结构（旧实现静默拍当前页、无从分辨）。
+  final bool usedCurrentPageFallback;
 }
 
 /// 一次门户会话请求（第 10 轮单实例化）。
@@ -345,6 +351,12 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
   int _navigationEpoch = 0;
   int _sectionLoadEpoch = -1;
   String? _sectionLoadExpectedTabId;
+
+  /// 最近一次 clickChild 尝试命中的同名可见元素总数（第 12
+  /// 轮诊断）：真实门户的子功能同名入口恒有多个，旧日志只
+  /// 记点击成败、无从分辨「没有这个元素」与「有多个点不动」。
+  int? _lastClickMatchCount;
+  int? get lastClickMatchCount => _lastClickMatchCount;
   Timer? _backgroundSessionTimeout;
   final _urlChanges = StreamController<Uri?>.broadcast();
 
@@ -1677,8 +1689,13 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
           // 每个目标之间查取代/取消（第 11 轮）：导出被抢占
           // 后不再逐个深链动页面。
           if (_requestSuperseded(request)) return;
+          // 深链结果要留痕（第 12 轮）：未到达时快照拍的是
+          // 当时显示中的页面，结果里标记兜底、弹窗注明，
+          // 不再静默把外壳页快照当成功能页结构交回去。
+          var arrived = false;
           try {
-            await PortalDeepLinker().open(function, this);
+            final outcome = await PortalDeepLinker().open(function, this);
+            arrived = outcome != PortalNavigationOutcome.sectionFallback;
           } on Exception {
             _logDiagnostic(
               'export navigation failed function=${function.name}',
@@ -1697,6 +1714,7 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
               filePath: file.path,
               frameCount: snapshot.frameCount,
               json: snapshot.toExportJsonString(),
+              usedCurrentPageFallback: !arrived,
             ),
           );
           _logDiagnostic(
@@ -1770,48 +1788,51 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
         const selectors =
           'button,a,label,[role="button"],input[type="radio"],' +
           'input[type="submit"],select';
+        const ownTextOf = (item) => {
+          const labels = item.labels
+            ? Array.from(item.labels).map((label) => label.innerText || '')
+            : [];
+          return normalize([
+            item.innerText || '',
+            item.textContent || '',
+            item.value || '',
+            ...labels
+          ].join(' '));
+        };
+        const hasExactOption = (item) =>
+          Array.from(item.options).some((option) =>
+            normalize(option.textContent || '') === targetTerm
+          );
+        // 候选资格只看元素自身文本（第 12 轮）：旧实现把
+        // parentElement 文本也拼进候选判定，父级同时含
+        // 「前期」「後期」时兄弟学期的链接也会入选；又在无
+        // 精确候选时兜底点 controls[0]，可能把学期误切到
+        // 反面（目标学期已选中时它在页面上是纯文本、非链
+        // 接，真正入选的只有另一个学期的链接）。父文本只
+        // 许用于上方的已选学期判定，不许用于点击资格。
         const controls = docs.flatMap((doc) =>
           Array.from(doc.querySelectorAll(selectors)).filter((item) => {
             if (item.getClientRects().length === 0) return false;
-            const labels = item.labels
-              ? Array.from(item.labels).map((label) => label.innerText || '')
-              : [];
-            const text = normalize([
-              item.innerText || '',
-              item.textContent || '',
-              item.value || '',
-              ...labels,
-              item.parentElement?.innerText || ''
-            ].join(' '));
             return item.tagName === 'SELECT'
-              ? Array.from(item.options).some((option) =>
-                  normalize(option.textContent || '') === targetTerm
-                )
-              : text.includes(targetTerm);
+              ? hasExactOption(item)
+              : ownTextOf(item).includes(targetTerm);
           }).map((item) => {
-            const labels = item.labels
-              ? Array.from(item.labels).map((label) => label.innerText || '')
-              : [];
-            const ownText = normalize([
-              item.innerText || '',
-              item.textContent || '',
-              item.value || '',
-              ...labels
-            ].join(' '));
             const exact = item.tagName === 'SELECT'
-              ? Array.from(item.options).some((option) =>
-                  normalize(option.textContent || '') === targetTerm
-                )
-              : ownText === targetTerm;
+              ? hasExactOption(item)
+              : ownTextOf(item) === targetTerm;
             return {item, exact};
           })
         );
-        if (controls.length === 0) {
-          return {ok: false, error: 'term_control_missing'};
-        }
+        // 没有自身文本精确等于目标学期的候选时不许点任何
+        // 东西（第 12 轮）：按未切换返回，继续抓取——页面
+        // 默认多半已是目标学期，到底显示哪学期由探针的学
+        // 期判定与解析器把关（与第 6 轮口径一致）。
+        const exactCandidate = controls.find(
+          (candidate) => candidate.exact
+        );
+        if (!exactCandidate) return {ok: true, clicked: false};
 
-        const control = controls.find((candidate) => candidate.exact)?.item ||
-          controls[0].item;
+        const control = exactCandidate.item;
         if (control.tagName === 'SELECT') {
           const option = Array.from(control.options).find((candidate) =>
             normalize(candidate.textContent || '') === targetTerm
@@ -1923,11 +1944,12 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
 
   @override
   Future<bool> clickChild(String target) async {
-    // 轮询等待唯一命中（第 6 轮）：栏目页是 portlet 异步渲染，
-    // loadStop 时子功能链接可能还没出现；也可能菜单与 portlet 里
-    // 暂时各有一份同名链接、重渲染后才收敛为一个。旧实现即时
-    // 单发判定，两种正常时序都会被误判为「点不到」而放弃深链，
-    // 抓取根本不启动。改为最多等约 6 秒，命中唯一元素立即点。
+    // 轮询等待命中（第 6 轮）：栏目页是 portlet 异步渲染，
+    // loadStop 时子功能链接可能还没出现。旧实现即时单发判定
+    // 会被误判为「点不到」而放弃深链，抓取根本不启动。改为
+    // 最多等约 6 秒，命中即按脚本内的确定性优先序点击（第
+    // 12 轮：同名元素多个不再要求「恰为 1」——真实门户恒有
+    // 2 个同名入口，旧唯一性要求让深链永远点不动）。
     for (var attempt = 0; attempt < 24; attempt++) {
       // 请求被取消/取代后立即停手：继续轮询点击只会去点
       // 用户已经接管的页面（第 11 轮）。
@@ -1941,77 +1963,29 @@ class _PortalWebViewPageState extends State<PortalWebViewPage>
 
   Future<bool> _clickChildOnce(String target) async {
     final result = await _controller?.callAsyncJavaScript(
-      functionBody: '''
-        const normalize = (value) => value.replace(/\\s+/g, ' ').trim();
-        const docs = [
-          document,
-          ...Array.from(document.querySelectorAll('iframe'))
-            .map((frame) => frame.contentDocument)
-            .filter((frameDocument) => frameDocument !== null)
-        ];
-        const selectors =
-          'a,button,[role="button"],[role="menuitem"],[onclick],input[type="button"],input[type="submit"]';
-        const matches = docs.flatMap((frameDocument) =>
-          Array.from(frameDocument.querySelectorAll(selectors)).filter((item) =>
-            item.getClientRects().length > 0 &&
-            normalize(item.innerText || item.value || '') === normalize(target)
-          )
-        );
-        if (matches.length !== 1) return false;
-        matches[0].click();
-        return true;
-      ''',
+      functionBody: portalClickTargetFunctionBody,
       arguments: {'target': target},
     );
+    final value = result?.value;
+    if (value is Map) {
+      final count = value['count'];
+      if (count is num) _lastClickMatchCount = count.toInt();
+      final clicked = value['clicked'] == true;
+      _logDiagnostic(
+        'clickChild target=$target '
+        'matches=${_lastClickMatchCount ?? '-'} clicked=$clicked',
+        url: _currentUrl,
+      );
+      return clicked;
+    }
     return result?.value == true;
   }
 
   @override
   Future<bool> waitForTitle(String title) async {
     final result = await _controller?.callAsyncJavaScript(
-      functionBody: '''
-        const normalize = (value) => value.replace(/\\s+/g, ' ').trim();
-        const expected = normalize(title);
-        const docs = [
-          document,
-          ...Array.from(document.querySelectorAll('iframe'))
-            .map((frame) => frame.contentDocument)
-            .filter((frameDocument) => frameDocument !== null)
-        ];
-        const matches = () => docs.some((frameDocument) =>
-          normalize(frameDocument.title || '') === expected ||
-          Array.from(frameDocument.querySelectorAll(
-            'h1,h2,h3,[role="heading"],.portlet-title,.page-title'
-          )).some((item) => normalize(item.innerText || '') === expected)
-        );
-        if (matches()) return true;
-        return await new Promise((resolve) => {
-          const observers = [];
-          let complete = false;
-          const finish = (matched) => {
-            if (complete) return;
-            complete = true;
-            observers.forEach((observer) => observer.disconnect());
-            clearTimeout(timeout);
-            resolve(matched);
-          };
-          const check = () => {
-            if (matches()) finish(true);
-          };
-          for (const frameDocument of docs) {
-            const observer = new MutationObserver(check);
-            observer.observe(frameDocument.documentElement, {
-              childList: true,
-              subtree: true,
-              characterData: true
-            });
-            observers.push(observer);
-          }
-          const timeout = setTimeout(() => finish(false), 8000);
-          check();
-        });
-      ''',
-      arguments: {'title': title},
+      functionBody: portalTitleWaitFunctionBody,
+      arguments: {'title': title, 'timeoutMs': 8000},
     );
     return result?.value == true;
   }

@@ -54,6 +54,18 @@
 /// reload 等待以 skipBaselineMark 模式启动，杜绝「等待启动
 /// 时新文档已被误标为基线」的时序竞态（整合设计衔接点①）。
 ///
+/// * [portalClickTargetFunctionBody]：深链子功能点击（第 12
+/// 轮从 portal_web_view 内联体抽出）。同名元素多个时按确定
+/// 性优先序点第一个（主文档 > iframe、菜单容器优先、祖先
+/// 包装去重），回传命中总数供诊断——旧「命中恰为 1 才点」
+/// 在真实门户恒有 2 个同名入口时永远点不动。
+///
+/// * [portalTitleWaitFunctionBody]：到达标题等待（第 12 轮
+/// 从 portal_web_view 内联体抽出）。title 先剥尾部方括号
+/// 后缀再比（真实门户带「 [CampusSquare]」）；250ms 轮询
+/// 每轮重新收集文档集，MutationObserver 只作加速；iframe
+/// 内静态标题栏（非可点击元素文本精确相等）也算到达。
+///
 /// 目标表形状与既有解析器/旧探针完全同口径（课表：同一行内
 /// 月火水木金土 齐全＋时限表头行；通知：首行日期・标题表头，或
 /// 数据行「日期＋标题」形），不发明新选择器。文本读取统一走
@@ -150,6 +162,11 @@ return true;
 if (isBlankUrl(url) && doc.body.childElementCount === 0) return true;
 return false;
 };
+// 课表形状（第 12 轮放宽，与等待脚本、Dart 解析器三处同口径）：
+// 星期表头改整格精确匹配（月/月曜/月曜日 等），防「月末」类
+// 前缀误命中；时段检测接受行首第一格（th/td 不问，真实门户
+// 的时段格在无障碍树里是普通 cell、疑似 td，旧口径只认 th
+// 会整表不命中），同时保留「行内任一 th 匹配」的旧口径兼容。
 const isScheduleTable = (table) => {
 const rows = Array.from(table.rows);
 const hasWeekdays = rows.some((row) => {
@@ -157,14 +174,21 @@ const labels = Array.from(row.cells).map((cell) =>
 normalize(textOf(cell))
 );
 return ['月', '火', '水', '木', '金', '土'].every((day) =>
-labels.some((label) => label.startsWith(day))
-);
-});
-const hasPeriods = rows.some((row) =>
-Array.from(row.querySelectorAll('th')).some((cell) =>
-/^第?[1-5]時?限/.test(normalize(textOf(cell)))
+labels.some((label) =>
+label === day || label === day + '曜' || label === day + '曜日'
 )
 );
+});
+const hasPeriods = rows.some((row) => {
+const cells = Array.from(row.cells);
+if (cells.length > 0 &&
+/^第?[1-5]時?限/.test(normalize(textOf(cells[0])))) {
+return true;
+}
+return Array.from(row.querySelectorAll('th')).some((cell) =>
+/^第?[1-5]時?限/.test(normalize(textOf(cell)))
+);
+});
 return hasWeekdays && hasPeriods;
 };
 const isNoticeTable = (table) => {
@@ -642,6 +666,8 @@ return String(raw).split('?')[0].split('#')[0];
 const isBlankUrl = (url) =>
 !url || url === 'about:blank' || url.endsWith('/nullblank') ||
 url === 'nullblank';
+// 课表形状与提取脚本同口径（第 12 轮：星期整格精确匹配；
+// 时段接受行首第一格 th/td，保留行内 th 旧口径）。
 const isScheduleTable = (table) => {
 const rows = Array.from(table.rows);
 const hasWeekdays = rows.some((row) => {
@@ -649,14 +675,21 @@ const labels = Array.from(row.cells).map((cell) =>
 normalize(textOf(cell))
 );
 return ['月', '火', '水', '木', '金', '土'].every((day) =>
-labels.some((label) => label.startsWith(day))
-);
-});
-const hasPeriods = rows.some((row) =>
-Array.from(row.querySelectorAll('th')).some((cell) =>
-/^第?[1-5]時?限/.test(normalize(textOf(cell)))
+labels.some((label) =>
+label === day || label === day + '曜' || label === day + '曜日'
 )
 );
+});
+const hasPeriods = rows.some((row) => {
+const cells = Array.from(row.cells);
+if (cells.length > 0 &&
+/^第?[1-5]時?限/.test(normalize(textOf(cells[0])))) {
+return true;
+}
+return Array.from(row.querySelectorAll('th')).some((cell) =>
+/^第?[1-5]時?限/.test(normalize(textOf(cell)))
+);
+});
 return hasWeekdays && hasPeriods;
 };
 const isNoticeTable = (table) => {
@@ -1032,4 +1065,163 @@ if (element.contentDocument) visit(element.contentDocument);
 };
 visit(document);
 return true;
+''';
+
+/// 子功能点击脚本（第 12 轮从 portal_web_view 内联体抽出并
+/// 改口径）。参数：target（要点的菜单/链接文本）。回传
+/// {clicked, count}：count 是本次命中的可见同名元素总数
+/// （进诊断日志，Dart 侧存 lastClickMatchCount）。
+///
+/// 第 12 轮口径变更：旧实现要求命中恰为 1 才点——真实门户
+/// 「履修登録状況照会」恒有 2 个同名可点击元素（绿色子菜单
+/// ＋左侧「よく使うメニュー」），深链因此永远点不动。改为
+/// 确定性优先序点第一个：主文档优先于 iframe 文档；同文档
+/// 内优先位于菜单/导航容器（header/nav/[class*=menu]/
+/// [id*=menu] 祖先）的元素；祖先包装去重（外层包含内层
+/// 命中时只留内层，点真正承载动作的内层）。命中判定不变：
+/// normalize(innerText) 与目标精确相等且元素可见。
+const portalClickTargetFunctionBody = r'''
+const TARGET = typeof target === 'string'? target: '';
+const normalize = (value) =>
+String(value || '').replace(/\s+/g, ' ').trim();
+const textOf = (element) =>
+element.innerText!== undefined && element.innerText!== null
+? element.innerText
+: (element.textContent || '');
+const collectDocs = () => [
+document,
+...Array.from(document.querySelectorAll('iframe,frame'))
+.map((frame) => frame.contentDocument)
+.filter((frameDocument) => frameDocument !== null)
+];
+const CLICKABLE =
+'a,button,[role="button"],[role="menuitem"],[onclick],' +
+'input[type="button"],input[type="submit"]';
+const inMenuContainer = (element) =>
+element.closest('header,nav,[class*="menu" i],[id*="menu" i]') !==
+null;
+const found = [];
+collectDocs().forEach((doc, docIndex) => {
+for (const element of doc.querySelectorAll(CLICKABLE)) {
+if (element.getClientRects().length === 0) continue;
+const label = textOf(element) || element.value || '';
+if (normalize(label) !== normalize(TARGET)) continue;
+found.push({element, docIndex, menu: inMenuContainer(element)});
+}
+});
+const rawCount = found.length;
+const deduped = found.filter((candidate) =>
+!found.some((other) =>
+other.element !== candidate.element &&
+candidate.element.contains(other.element)
+)
+);
+deduped.sort((a, b) =>
+a.docIndex - b.docIndex || (a.menu === b.menu? 0: a.menu? -1: 1)
+);
+if (deduped.length === 0) return {clicked: false, count: rawCount};
+deduped[0].element.click();
+return {clicked: true, count: rawCount};
+''';
+
+/// 到达标题等待脚本（第 12 轮从 portal_web_view 内联体抽出
+/// 并改口径）。参数：title、timeoutMs（默认 8000）。回传
+/// bool（是否判定到达）。
+///
+/// 第 12 轮口径变更：①文档 title 比较前先剥尾部方括号后缀
+/// ——真实门户是「履修登録状況照会 [CampusSquare]」，旧实现
+/// 精确比对永远失败；②改轮询式检查（250ms 一轮、每轮重新
+/// collect 文档集），MutationObserver 只作加速且随文档集
+/// 变化补挂——旧实现把 observer 挂在等待开始时的文档上，
+/// iframe 导航换文档后 observer 随旧文档一起失效；③到达
+/// 补充信号：任一文档中存在非可点击元素（不匹配点击选择
+/// 器、且不在任何可点击祖先内，即 iframe 内的静态标题栏，
+/// 其 tag/class 未知、非 h1-h3）文本与目标精确相等也算到达。
+const portalTitleWaitFunctionBody = r'''
+const TITLE = typeof title === 'string'? title: '';
+const TIMEOUT_MS = typeof timeoutMs === 'number'? timeoutMs: 8000;
+const normalize = (value) =>
+String(value || '').replace(/\s+/g, ' ').trim();
+const stripBracketSuffix = (value) =>
+normalize(value).replace(/(\s*(\[[^\]]*\]|【[^】]*】)\s*)+$/, '');
+const expected = normalize(TITLE);
+const textOf = (element) =>
+element.innerText!== undefined && element.innerText!== null
+? element.innerText
+: (element.textContent || '');
+const CLICKABLE =
+'a,button,[role="button"],[role="menuitem"],[onclick],' +
+'input[type="button"],input[type="submit"]';
+const collectDocs = () => [
+document,
+...Array.from(document.querySelectorAll('iframe,frame'))
+.map((frame) => frame.contentDocument)
+.filter((frameDocument) => frameDocument !== null)
+];
+const matchesIn = (doc) => {
+if (stripBracketSuffix(doc.title || '') === expected) return true;
+for (const element of doc.querySelectorAll(
+'h1,h2,h3,[role="heading"],.portlet-title,.page-title'
+)) {
+if (normalize(textOf(element)) === expected) return true;
+}
+// 同名可点击元素（子菜单链接等）：静态扫描要排除「包着
+// 它的祖先元素」——li/div 包装层的全文会恰等于目标文本，
+// 不排除会在根本没导航时误判到达。
+const twins = Array.from(doc.querySelectorAll(CLICKABLE))
+.filter((element) =>
+normalize(textOf(element) || element.value || '') === expected
+);
+for (const element of doc.querySelectorAll('*')) {
+if (element.getClientRects().length === 0) continue;
+if (element.closest(CLICKABLE) !== null) continue;
+const raw = textOf(element);
+if (raw.length > expected.length + 64) continue;
+if (normalize(raw) !== expected) continue;
+if (twins.some((twin) => element.contains(twin))) continue;
+return true;
+}
+return false;
+};
+const matches = () => collectDocs().some(matchesIn);
+if (matches()) return true;
+return await new Promise((resolve) => {
+let settled = false;
+const observers = new Map();
+const finish = (value) => {
+if (settled) return;
+settled = true;
+observers.forEach((observer) => observer.disconnect());
+clearInterval(timer);
+resolve(value);
+};
+const observeAll = () => {
+for (const doc of collectDocs()) {
+if (observers.has(doc)) continue;
+try {
+const observer = new MutationObserver(() => {
+if (matches()) finish(true);
+});
+observer.observe(doc.documentElement, {
+childList: true,
+subtree: true,
+characterData: true
+});
+observers.set(doc, observer);
+} catch (error) {
+// 观察失败不阻塞等待，靠轮询兜底。
+}
+}
+};
+observeAll();
+const startedAt = Date.now();
+const timer = setInterval(() => {
+observeAll();
+if (matches()) {
+finish(true);
+return;
+}
+if (Date.now() - startedAt >= TIMEOUT_MS) finish(false);
+}, 250);
+});
 ''';

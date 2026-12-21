@@ -40,9 +40,10 @@ String portalSectionUrl(String tabId) =>
 ///
 /// 导航口径变更：栏目切换优先在门户外壳内点原生菜单（保留
 /// 门户自己的 POST/flow 状态），loadSection 先按这个名字在
-/// 页内找唯一可点击元素点它；只有找不到菜单元素时才退回
-/// [portalSectionUrl]（门户自己公布的栏目地址，非拼造深链）。
-/// 数据来自下方导航表本身，不另立一份名单。
+/// 页内找可点击元素点它（第 12 轮起同名多个时按确定性优先
+/// 序点第一个，不再要求唯一命中）；只有找不到菜单元素时
+/// 才退回 [portalSectionUrl]（门户自己公布的栏目地址，非
+/// 拼造深链）。数据来自下方导航表本身，不另立一份名单。
 String? portalSectionNameForTab(String tabId) {
   for (final function in portalFunctions) {
     if (function.tabId == tabId) return function.sectionName;

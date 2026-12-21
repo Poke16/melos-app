@@ -77,9 +77,11 @@ void main() {
       // 第 10 轮前这里只有一串原因代码
       // （navigation_not_arrived+target_table_timeout），断点
       // 在哪一段用户看不出来；现在是四态结论 + 可读原因。
+      // 第 12 轮起复合原因逐段全量显示：第一段译成文案、
+      // 译不出的第二段保留原因代码原文，真断点不再被截掉。
       expect(
         find.text(
-          '前回の読み取り：ページを取得できませんでした（メニューを開けませんでした）・12/15 16:05',
+          '前回の読み取り：ページを取得できませんでした（メニューを開けませんでした＋target_table_timeout）・12/15 16:05',
           skipOffstage: true,
         ),
         findsOneWidget,
@@ -87,6 +89,30 @@ void main() {
       // 空态仍是「无可显示信息」，与失败小字并存，不互相覆盖。
       expect(
         find.text('表示できるポータル情報はありません。', skipOffstage: true),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('课表页：复合原因两段都可读时全量翻译（第 12 轮）', (tester) async {
+      await tester.pumpWidget(
+        app(
+          scheduleStatus: CaptureStatus(
+            phase: CapturePhase.failed,
+            failureReason: 'navigation_not_arrived+capture_empty',
+            updatedAt: failedAt,
+            outcome: CaptureOutcome.pageNotCaptured,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tapNav(tester, '時間割');
+      // 第 12 轮前只显示第一段（メニューを開けませんでした），
+      // 第二段 capture_empty 才是提取级的真断点、被截掉。
+      expect(
+        find.text(
+          '前回の読み取り：ページを取得できませんでした（メニューを開けませんでした＋内容が空でした）・12/15 16:05',
+          skipOffstage: true,
+        ),
         findsOneWidget,
       );
     });
@@ -208,6 +234,24 @@ void main() {
           '前回の読み取り：条件に合うデータがありませんでした・12/15 16:05',
           skipOffstage: true,
         ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('课表页：失败带诊断时原因行下附诊断摘要（第 12 轮）', (tester) async {
+      await tester.pumpWidget(
+        app(scheduleStatus: failedWith(CaptureOutcome.structureMissing)),
+      );
+      await tester.pumpAndSettle();
+      await tapNav(tester, '時間割');
+      // 诊断摘要一行读全（finish/frames/hits/bytes/term…），
+      // 与 [portal] 诊断日志同口径。
+      expect(
+        find.textContaining('finish=hit', skipOffstage: true),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('hits=1', skipOffstage: true),
         findsOneWidget,
       );
     });

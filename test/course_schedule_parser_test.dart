@@ -54,6 +54,37 @@ void main() {
     expect(schedule.courses.single.room, isNull);
   });
 
+  test('parses a table whose period headings are td cells', () {
+    // 第 12 轮：真实门户的时段格在无障碍树里暴露为普通
+    // cell（疑似 td 而非 th），星期表头是「月曜日」全称。
+    // 旧口径只认 th 时段格会整表不命中、逐行也定位不到
+    // 节次格。数据全为虚构。
+    const fictionalTdPeriods = '''
+      <label><input type="radio" name="term" value="前期">前期</label>
+      <label><input type="radio" name="term" value="後期" checked>後期</label>
+      <table>
+        <tr><td></td><td>月曜日</td><td>火曜日</td><td>水曜日</td><td>木曜日</td><td>金曜日</td><td>土曜日</td></tr>
+        <tr><td>1限</td><td>98765<br>架空Td科目<br>架空担当教員 C</td>
+          <td>未登録</td><td>未登録</td><td>未登録</td><td>未登録</td><td>未登録</td></tr>
+        <tr><td>2限</td><td>未登録</td><td>未登録</td>
+          <td>87654<br>架空Td水曜科目<br>架空担当教員 D</td>
+          <td>未登録</td><td>未登録</td><td>未登録</td></tr>
+      </table>
+    ''';
+
+    final schedule = parser.parseSchedule(fictionalTdPeriods);
+
+    expect(schedule.term, AcademicTerm.second);
+    expect(schedule.courses, hasLength(2));
+    expect(schedule.courses[0].name, '架空Td科目');
+    expect(schedule.courses[0].weekday, 1);
+    expect(schedule.courses[0].period, 1);
+    expect(schedule.courses[0].teacher, '架空担当教員 C');
+    expect(schedule.courses[1].name, '架空Td水曜科目');
+    expect(schedule.courses[1].weekday, 3);
+    expect(schedule.courses[1].period, 2);
+  });
+
   test('prefers the later schedule table in concatenated documents', () {
     // 取得 HTML は主文書＋対象 iframe の連結。主文書側の週間
     // スケジュール表が先に一致しても、後方の対象表を採る。

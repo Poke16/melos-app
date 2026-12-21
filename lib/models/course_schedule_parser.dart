@@ -89,10 +89,19 @@ class CourseScheduleParser {
       if (uniqueCells.isEmpty) continue;
 
       Element? periodCell;
-      for (final cell in row) {
-        if (cell != null && cell.localName == 'th') {
-          periodCell = cell;
-          break;
+      // 先看行首格（网格第 0 列）：th/td 均可，能解析出节次
+      // 就用它（第 12 轮——真实门户的时段格疑似 td，旧口径
+      // 只认 th 会让每一行都落进「结构不符」分支）；解析不
+      // 出再按旧口径找行内第一个 th（午休分隔行等仍走 th）。
+      final headCell = row.isEmpty ? null : row.first;
+      if (headCell != null && _periodNumber(headCell.text) != null) {
+        periodCell = headCell;
+      } else {
+        for (final cell in row) {
+          if (cell != null && cell.localName == 'th') {
+            periodCell = cell;
+            break;
+          }
         }
       }
       final rowText = uniqueCells.map((cell) => cell.text.trim()).join();
@@ -177,21 +186,44 @@ class CourseScheduleParser {
           )?.length ==
           kWeekdays,
     );
-    final hasPeriodRows = rows.any(
-      (row) => HtmlTableGridExpander.directCells(row).any(
+    final hasPeriodRows = rows.any((row) {
+      final cells = HtmlTableGridExpander.directCells(row);
+      if (cells.isEmpty) return false;
+      // 行首第一格（th/td 不问）能解析出节次即可（第 12 轮，
+      // 与注入脚本 isScheduleTable 同口径）；同时保留「行内
+      // 任一 th 匹配」的旧口径作兼容。
+      if (_periodNumber(cells.first.text) != null) return true;
+      return cells.any(
         (cell) => cell.localName == 'th' && _periodNumber(cell.text) != null,
-      ),
-    );
+      );
+    });
     return hasWeekdays && hasPeriodRows;
   }
 
   Map<int, int>? _weekdayColumnsForCells(List<Element> cells) {
     final columns = <int, int>{};
     for (var index = 0; index < cells.length; index++) {
-      final weekday = _weekdayNumber(cells[index].text);
+      final weekday = _weekdayNumberExact(cells[index].text);
       if (weekday != null) columns[index] = weekday;
     }
     return columns.length == kWeekdays ? columns : null;
+  }
+
+  /// 形状判定专用的星期整格精确匹配（第 12 轮）：只认
+  /// 「月」「月曜」「月曜日」三种完整写法，防「月末」类
+  /// 前缀文本误命中表头行。解析主干的列定位仍用
+  /// [_weekdayNumber] 的首字口径（已命中表内的宽容解析）。
+  int? _weekdayNumberExact(String value) {
+    final normalized = value.replaceAll(RegExp(r'\s+'), '');
+    return switch (normalized) {
+      '月' || '月曜' || '月曜日' => 1,
+      '火' || '火曜' || '火曜日' => 2,
+      '水' || '水曜' || '水曜日' => 3,
+      '木' || '木曜' || '木曜日' => 4,
+      '金' || '金曜' || '金曜日' => 5,
+      '土' || '土曜' || '土曜日' => 6,
+      _ => null,
+    };
   }
 
   /// 网格中定位表头行：返回（列下标 → 星期）与表头行下标。
